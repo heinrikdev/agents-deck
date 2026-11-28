@@ -280,12 +280,15 @@ extension _PetsPage on _AgentDetailState {
                     ],
                   ),
                   const SizedBox(height: 6),
-                  _FitName(
-                    a.title,
-                    key: const Key('agent-title'),
-                    color: ink,
-                    size: 56,
-                    smallest: 34,
+                  _renamable(
+                    a,
+                    _FitName(
+                      a.title,
+                      key: const Key('agent-title'),
+                      color: ink,
+                      size: 56,
+                      smallest: 34,
+                    ),
                   ),
                   const SizedBox(height: 6),
                   Text(
@@ -939,6 +942,14 @@ extension _PetsPage on _AgentDetailState {
       ),
       const SizedBox(width: 14),
     ],
+    ..._chatButton(
+      ink: ink,
+      outline: outline,
+      pressedFill: pressedFill,
+      pressedInk: pressedInk,
+      square: true,
+      size: size,
+    ),
   ];
 
   // ---- needs you ----------------------------------------------------------------

@@ -47,6 +47,8 @@ class AgentDetail extends StatefulWidget {
     this.onVisible,
     this.showBack = false,
     this.menuBar = false,
+    this.onChat,
+    this.onRename,
   });
 
   final AgentsSource source;
@@ -64,6 +66,15 @@ class AgentDetail extends StatefulWidget {
   /// In the menu bar app: no clock, and no text under 16 design pixels (the
   /// card is shown at 0.61).
   final bool menuBar;
+
+  /// When set, the focus terminal button becomes "chat" and opens the host's
+  /// chat with the agent (its whole conversation, and a box to send to it).
+  /// Sessions the deck only watches keep focus terminal.
+  final ValueChanged<Agent>? onChat;
+
+  /// When set, tapping the agent's name calls this (the host asks for a new
+  /// one). Sessions the deck only watches can't be renamed from here.
+  final ValueChanged<Agent>? onRename;
 
   @override
   State<AgentDetail> createState() => _AgentDetailState();
@@ -602,11 +613,14 @@ class _AgentDetailState extends State<AgentDetail> {
                 ],
               ),
               const SizedBox(height: 10),
-              Text(
-                a.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: DeckHud.rm(30, ink, weight: 700, spacing: -0.3),
+              _renamable(
+                a,
+                Text(
+                  a.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: DeckHud.rm(30, ink, weight: 700, spacing: -0.3),
+                ),
               ),
             ],
           ),
@@ -703,6 +717,12 @@ class _AgentDetailState extends State<AgentDetail> {
       ),
       const SizedBox(width: 14),
     ],
+    ..._chatButton(
+      ink: ink,
+      outline: outline,
+      pressedFill: pressedFill,
+      pressedInk: pressedInk,
+    ),
   ];
 
   Widget _label(String text, Color color) =>
@@ -1422,6 +1442,51 @@ class _AgentDetailState extends State<AgentDetail> {
   }
 
   /// Outlined "focus the terminal" button for the dark prompt cards.
+  /// The agent's name, tappable to rename it when the host can.
+  Widget _renamable(Agent a, Widget name) {
+    final rename = widget.onRename;
+    if (rename == null || a.external) return name;
+    return GestureDetector(
+      key: const Key('agent-rename'),
+      behavior: HitTestBehavior.opaque,
+      onTap: () => rename(a),
+      child: MouseRegion(cursor: SystemMouseCursors.text, child: name),
+    );
+  }
+
+  /// The host's chat for the agent on this card, when it has one (not for
+  /// sessions the deck only watches): a square button right of back.
+  List<Widget> _chatButton({
+    required Color ink,
+    required Color outline,
+    required Color pressedFill,
+    required Color pressedInk,
+    bool square = false,
+    double size = 68,
+  }) {
+    final chat = widget.onChat;
+    if (chat == null) return const [];
+    Agent? a;
+    for (final x
+        in widget.source.snapshot.value.state?.agents ?? const <Agent>[]) {
+      if (x.id == widget.agentId) a = x;
+    }
+    if (a == null || a.external) return const [];
+    final agent = a;
+    return [
+      CardChatButton(
+        onTap: () => chat(agent),
+        ink: ink,
+        outline: outline,
+        pressedFill: pressedFill,
+        pressedInk: pressedInk,
+        square: square,
+        size: size,
+      ),
+      const SizedBox(width: 14),
+    ];
+  }
+
   Widget _terminalButton(Agent a, String label, {bool square = false}) {
     final flash = _flashColors('focus', onAccent: false);
     return AgentButton(
@@ -1775,4 +1840,99 @@ class _ChevronPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_ChevronPainter old) => old.color != color;
+}
+
+/// The chat button beside back: a square-capped speech bubble, the deck's
+/// pixel style.
+class CardChatButton extends StatelessWidget {
+  const CardChatButton({
+    super.key,
+    required this.onTap,
+    required this.ink,
+    required this.outline,
+    required this.pressedFill,
+    required this.pressedInk,
+    this.square = false,
+    this.size = 68,
+  });
+
+  final VoidCallback onTap;
+  final Color ink;
+  final Color outline;
+  final Color pressedFill;
+  final Color pressedInk;
+  final bool square;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: 'chat',
+      child: Pressable(
+        key: const Key('agent-chat'),
+        onTap: onTap,
+        builder: (context, pressed) => Container(
+          width: size,
+          height: size,
+          decoration: BoxDecoration(
+            color: pressed ? pressedFill : null,
+            borderRadius: square ? null : BorderRadius.circular(14),
+            border: Border.all(
+              color: pressed ? pressedFill : outline,
+              width: 2,
+            ),
+          ),
+          child: CustomPaint(
+            painter: _BubblePainter(pressed ? pressedInk : ink),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _BubblePainter extends CustomPainter {
+  _BubblePainter(this.color);
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = size.center(Offset.zero);
+    final stroke = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3
+      ..strokeCap = StrokeCap.square
+      ..strokeJoin = StrokeJoin.miter;
+    // The bubble, with its tail at the bottom left.
+    canvas.drawPath(
+      Path()
+        ..moveTo(c.dx - 11, c.dy - 9)
+        ..lineTo(c.dx + 11, c.dy - 9)
+        ..lineTo(c.dx + 11, c.dy + 5)
+        ..lineTo(c.dx - 3, c.dy + 5)
+        ..lineTo(c.dx - 8, c.dy + 10)
+        ..lineTo(c.dx - 8, c.dy + 5)
+        ..lineTo(c.dx - 11, c.dy + 5)
+        ..close(),
+      stroke,
+    );
+    // Three dots: something to say.
+    final dot = Paint()..color = color;
+    for (final dx in [-5.0, 0.0, 5.0]) {
+      canvas.drawRect(
+        Rect.fromCenter(
+          center: Offset(c.dx + dx, c.dy - 2),
+          width: 3,
+          height: 3,
+        ),
+        dot,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_BubblePainter old) => old.color != color;
 }

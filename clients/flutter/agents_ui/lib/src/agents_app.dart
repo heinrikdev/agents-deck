@@ -41,6 +41,13 @@ class AgentsApp extends StatefulWidget {
     this.visible,
     this.backButton = false,
     this.menuBar = false,
+    this.newAgent,
+    this.onChat,
+    this.onRename,
+    this.continueSession,
+    this.tileNumberStyle,
+    this.needsYouPage = true,
+    this.sparePage = false,
   }) : assert(
          (openCard == null) == (cardHost == null),
          'openCard and cardHost come together',
@@ -72,6 +79,34 @@ class AgentsApp extends StatefulWidget {
   /// False freezes every critter on its first frame (goldens, tests).
   final bool animate;
 
+  /// Starts a new agent: when set, a free cell (its [slot]) and the
+  /// "no agents running" notice (slot null) open this instead of
+  /// "add a session"; [close] puts the board back.
+  final Widget Function(int? slot, VoidCallback close)? newAgent;
+
+  /// When set, an agent's page has "chat" instead of focus terminal, and it
+  /// calls this (the host shows the conversation and a box to send to it).
+  final ValueChanged<Agent>? onChat;
+
+  /// When set, pressing and holding a free cell (or the empty deck) opens this
+  /// ("continue a session"); a tap still opens [newAgent].
+  final Widget Function(int? slot, VoidCallback close)? continueSession;
+
+  /// When set, tapping an agent's name on its page calls this.
+  final ValueChanged<Agent>? onRename;
+
+  /// When set (a host with a keyboard), the first nine cells of the page show
+  /// 1-9 in their top-left corner in this style, and the keys 1-9 open the
+  /// agent in that cell.
+  final TextStyle? tileNumberStyle;
+
+  /// The "Needs you" screen left of the first page; false = only the pages,
+  /// each agent on its own one (an inventory).
+  final bool needsYouPage;
+
+  /// One empty page always waits after the last one in use.
+  final bool sparePage;
+
   @override
   State<AgentsApp> createState() => _AgentsAppState();
 }
@@ -82,13 +117,20 @@ class _AgentsAppState extends State<AgentsApp> {
     ..running = false;
 
   /// The view shown: 0 = "Needs you", 1 + n = page n. Opens on page 0.
-  int _view = 1;
-  final _pager = PageController(initialPage: 1);
+  late int _view = _off;
+  late final _pager = PageController(initialPage: _off);
+
+  /// Views before the first page: 1 with the "Needs you" screen, else 0.
+  int get _off => widget.needsYouPage ? 1 : 0;
 
   static const _cells = DeckGrid.columns * DeckGrid.rows;
 
+  /// Each agent's tile on the board, for the number keys to open it.
+  final _tileKeys = <String, GlobalKey>{};
+
   @override
   void dispose() {
+    HardwareKeyboard.instance.removeHandler(_anyKey);
     widget.visible?.removeListener(_syncClocks);
     _pager.dispose();
     _gridClock.dispose();
@@ -143,8 +185,8 @@ class _AgentsAppState extends State<AgentsApp> {
 
   void _reportView(AgentsState state) {
     final m = state.magic;
-    if (m == null || !m.giver || m.taken || _view < 1) return;
-    final start = (_view - 1) * _cells;
+    if (m == null || !m.giver || m.taken || _view < _off) return;
+    final start = (_view - _off) * _cells;
     final ids = [
       for (final a in state.agents)
         if (a.slot >= start && a.slot < start + _cells) a.id,
@@ -165,6 +207,20 @@ class _AgentsAppState extends State<AgentsApp> {
     super.initState();
     widget.visible?.addListener(_syncClocks);
     _syncClocks();
+    HardwareKeyboard.instance.addHandler(_anyKey);
+  }
+
+  /// The board as last drawn, for the number keys.
+  AgentsState? _shown;
+
+  /// The number keys also work when nothing has the focus (after a host's
+  /// screen over the deck closes, or a click elsewhere); a text field that
+  /// has it keeps its digits.
+  bool _anyKey(KeyEvent e) {
+    if (e is! KeyDownEvent || _shown == null) return false;
+    final f = FocusManager.instance.primaryFocus;
+    if (f != null && f is! FocusScopeNode) return false;
+    return _numberKey(_shown!, e.logicalKey);
   }
 
   @override
@@ -208,6 +264,8 @@ class _AgentsAppState extends State<AgentsApp> {
             onVisible: _cardVisible,
             showBack: widget.backButton,
             menuBar: widget.menuBar,
+            onChat: widget.onChat,
+            onRename: widget.onRename,
           ),
         ),
       ),
@@ -216,22 +274,32 @@ class _AgentsAppState extends State<AgentsApp> {
 
   /// A free cell opens "add a session" (hand-started Claude sessions); the
   /// one you pick lands in that cell.
-  void _openPicker(BuildContext cellContext, GlobalKey cellKey, int slot) {
+  void _openPicker(
+    BuildContext cellContext,
+    GlobalKey cellKey,
+    int? slot, {
+    bool resume = false,
+  }) {
+    final make = resume ? widget.continueSession : widget.newAgent;
     (widget.openCard ?? CardMorph.open)(
       cellContext,
       cellKey,
-      id: 'add/$slot',
+      id: '${resume ? 'continue' : 'add'}/${slot ?? 'new'}',
       fill: DeckHud.bg,
       builder: (close) => agentsOwnText(
-        LivePicker(
-          source: widget.source,
-          slot: slot,
-          onClose: close,
-          showBack: widget.backButton,
-        ),
+        make != null
+            ? make(slot, close)
+            : LivePicker(
+                source: widget.source,
+                slot: slot ?? 0,
+                onClose: close,
+                showBack: widget.backButton,
+              ),
       ),
     );
   }
+
+  final _noticeKey = GlobalKey();
 
   @override
   Widget build(BuildContext context) {
@@ -265,7 +333,26 @@ class _AgentsAppState extends State<AgentsApp> {
     }
     final offline = snap.link != AgentsLink.connected;
     final Widget content;
-    if (state.agents.isEmpty) {
+    if (state.agents.isEmpty && widget.newAgent != null) {
+      content = Builder(
+        builder: (context) => GestureDetector(
+          key: _noticeKey,
+          behavior: HitTestBehavior.opaque,
+          onTap: () => _openPicker(context, _noticeKey, null),
+          onLongPress: widget.continueSession == null
+              ? null
+              : () => _openPicker(context, _noticeKey, null, resume: true),
+          child: _Notice(
+            pose: CritterPose.idle,
+            title: 'no agents running',
+            lines: widget.continueSession == null
+                ? const ['tap to start one', '+ new agent']
+                : const ['tap: new agent', 'hold: continue a session'],
+            codeLine: 1,
+          ),
+        ),
+      );
+    } else if (state.agents.isEmpty) {
       content = const _Notice(
         pose: CritterPose.idle,
         title: 'no agents running',
@@ -342,11 +429,13 @@ class _AgentsAppState extends State<AgentsApp> {
   /// keys or click a bar. The tiles keep their width and get a little shorter
   /// so the bar row fits in the same square.
   Widget _deck(AgentsState state) {
+    _shown = state;
     _watchFlights(state);
     _reportView(state);
     final last = state.agents.map((a) => a.slot).fold(0, math.max);
-    final pages = last ~/ _cells + 1;
-    if (_view > pages) _view = pages;
+    final pages = last ~/ _cells + 1 + (widget.sparePage ? 1 : 0);
+    final lastView = pages - 1 + _off;
+    if (_view > lastView) _view = lastView;
     final hot = {
       for (final a in state.agents)
         if (a.needsYou) a.slot ~/ _cells,
@@ -356,13 +445,14 @@ class _AgentsAppState extends State<AgentsApp> {
       autofocus: true,
       onKeyEvent: (_, e) {
         if (e is! KeyDownEvent) return KeyEventResult.ignored;
+        if (_numberKey(state, e.logicalKey)) return KeyEventResult.handled;
         final step = switch (e.logicalKey) {
           LogicalKeyboardKey.arrowLeft => -1,
           LogicalKeyboardKey.arrowRight => 1,
           _ => 0,
         };
         if (step == 0) return KeyEventResult.ignored;
-        _goTo((_view + step).clamp(0, pages));
+        _goTo((_view + step).clamp(0, lastView));
         return KeyEventResult.handled;
       },
       child: Padding(
@@ -389,9 +479,9 @@ class _AgentsAppState extends State<AgentsApp> {
               child: PageView.builder(
                 key: const Key('agents-pages'),
                 controller: _pager,
-                itemCount: pages + 1,
+                itemCount: pages + _off,
                 onPageChanged: (v) => setState(() => _view = v),
-                itemBuilder: (context, v) => v == 0
+                itemBuilder: (context, v) => v < _off
                     ? AttentionScreen(
                         needsYou: needsYou,
                         tile: (a) => AgentTile(
@@ -401,17 +491,21 @@ class _AgentsAppState extends State<AgentsApp> {
                           onOpen: _open,
                         ),
                       )
-                    : DeckGrid(cells: _cellsFor(state, v - 1), square: false),
+                    : DeckGrid(
+                        cells: _cellsFor(state, v - _off),
+                        square: false,
+                      ),
               ),
             ),
             SizedBox(
               height: _barsHeight,
               child: _PageBars(
                 pages: pages,
-                current: _view - 1,
+                current: _view - _off,
                 hot: hot,
                 attention: needsYou.count,
-                onTap: (p) => _goTo(p + 1),
+                showAttention: widget.needsYouPage,
+                onTap: (p) => _goTo(p + _off),
                 onAttention: () => _goTo(0),
               ),
             ),
@@ -431,6 +525,57 @@ class _AgentsAppState extends State<AgentsApp> {
       curve: Curves.easeOutCubic,
     );
   }
+
+  static final _digits = [
+    LogicalKeyboardKey.digit1,
+    LogicalKeyboardKey.digit2,
+    LogicalKeyboardKey.digit3,
+    LogicalKeyboardKey.digit4,
+    LogicalKeyboardKey.digit5,
+    LogicalKeyboardKey.digit6,
+    LogicalKeyboardKey.digit7,
+    LogicalKeyboardKey.digit8,
+    LogicalKeyboardKey.digit9,
+  ];
+  static final _numpad = [
+    LogicalKeyboardKey.numpad1,
+    LogicalKeyboardKey.numpad2,
+    LogicalKeyboardKey.numpad3,
+    LogicalKeyboardKey.numpad4,
+    LogicalKeyboardKey.numpad5,
+    LogicalKeyboardKey.numpad6,
+    LogicalKeyboardKey.numpad7,
+    LogicalKeyboardKey.numpad8,
+    LogicalKeyboardKey.numpad9,
+  ];
+
+  /// 1-9: opens the agent in that cell of the page shown (numbered tiles
+  /// only, and not while a card is open).
+  bool _numberKey(AgentsState state, LogicalKeyboardKey key) {
+    if (widget.tileNumberStyle == null || _cardShown || _view < _off) {
+      return false;
+    }
+    var n = _digits.indexOf(key);
+    if (n < 0) n = _numpad.indexOf(key);
+    if (n < 0) return false;
+    final slot = (_view - _off) * _cells + n;
+    for (final a in state.agents) {
+      if (a.slot != slot) continue;
+      final k = _tileKeys[a.id];
+      final ctx = k?.currentContext;
+      if (k == null || ctx == null) return false;
+      _open(ctx, k, a);
+      return true;
+    }
+    return false;
+  }
+
+  GlobalKey? _keyFor(Agent a) => widget.tileNumberStyle == null
+      ? null
+      : _tileKeys.putIfAbsent(a.id, GlobalKey.new);
+
+  int? _numberOf(int cell) =>
+      widget.tileNumberStyle != null && cell < 9 ? cell + 1 : null;
 
   List<Widget> _cellsFor(AgentsState state, int page) {
     final bySlot = {for (final a in state.agents) a.slot: a};
@@ -470,6 +615,9 @@ class _AgentsAppState extends State<AgentsApp> {
                       agent: a,
                       state: state,
                       onOpen: _open,
+                      tileKey: _keyFor(a),
+                      number: _numberOf(slot - start),
+                      numberStyle: widget.tileNumberStyle,
                     ),
                     leave: false,
                   )
@@ -478,6 +626,9 @@ class _AgentsAppState extends State<AgentsApp> {
                     agent: a,
                     state: state,
                     onOpen: _open,
+                    tileKey: _keyFor(a),
+                    number: _numberOf(slot - start),
+                    numberStyle: widget.tileNumberStyle,
                   ),
           )
         else
@@ -487,7 +638,12 @@ class _AgentsAppState extends State<AgentsApp> {
             child: Stack(
               fit: StackFit.expand,
               children: [
-                _FreeCell(onOpen: (ctx, key) => _openPicker(ctx, key, slot)),
+                _FreeCell(
+                  onOpen: (ctx, key) => _openPicker(ctx, key, slot),
+                  onHold: widget.continueSession == null
+                      ? null
+                      : (ctx, key) => _openPicker(ctx, key, slot, resume: true),
+                ),
                 if (leftFrom[slot] case final a?)
                   IgnorePointer(
                     child: fly(
@@ -516,6 +672,9 @@ class AgentTile extends StatefulWidget {
     required this.agent,
     required this.state,
     required this.onOpen,
+    this.tileKey,
+    this.number,
+    this.numberStyle,
   });
 
   final Agent agent;
@@ -523,13 +682,22 @@ class AgentTile extends StatefulWidget {
   final void Function(BuildContext tileContext, GlobalKey tileKey, Agent a)
   onOpen;
 
+  /// The key the tile's card flies from (the host's, for its number key).
+  final GlobalKey? tileKey;
+
+  /// 1-9 in the top-left corner, in [numberStyle] (see
+  /// AgentsApp.tileNumberStyle).
+  final int? number;
+  final TextStyle? numberStyle;
+
   @override
   State<AgentTile> createState() => _AgentTileState();
 }
 
 class _AgentTileState extends State<AgentTile> {
   static const _tileDesign = 170.0;
-  final _tileKey = GlobalKey();
+  final _ownKey = GlobalKey();
+  GlobalKey get _tileKey => widget.tileKey ?? _ownKey;
 
   @override
   Widget build(BuildContext context) {
@@ -584,13 +752,26 @@ class _AgentTileState extends State<AgentTile> {
                         ),
                       ),
                     ),
+                  if (widget.number case final n?
+                      when widget.numberStyle != null)
+                    Positioned(
+                      top: 7,
+                      left: 10,
+                      child: Text(
+                        '$n',
+                        key: const Key('agent-tile-number'),
+                        style: widget.numberStyle!.copyWith(
+                          color: pressed ? DeckHud.bg : null,
+                        ),
+                      ),
+                    ),
                   // Subagents at work, with pets on: only how many, in the
                   // top-left corner (the pet shows a mini pet in tow when
                   // its agent delegates).
                   if (a.subagents.isNotEmpty && a.pet != null)
                     Positioned(
                       top: 9,
-                      left: 10,
+                      left: widget.number == null ? 10 : 46,
                       child: Text(
                         '${a.subagents.length} SUB',
                         key: const Key('agent-tile-subagents'),
@@ -607,7 +788,7 @@ class _AgentTileState extends State<AgentTile> {
                   else if (a.subagents.isNotEmpty)
                     Positioned(
                       top: 8,
-                      left: 9,
+                      left: widget.number == null ? 9 : 46,
                       child: Row(
                         key: const Key('agent-tile-subagents'),
                         crossAxisAlignment: CrossAxisAlignment.end,
@@ -657,11 +838,16 @@ class _AgentTileState extends State<AgentTile> {
                             // too).
                             if (a.pet case final pet?) ...[
                               const SizedBox(height: 8),
-                              Opacity(
-                                opacity: out == null ? 1 : 0.55,
+                              // Out of usage: grey and faded, clearly off.
+                              _OutTint(
+                                out: out != null,
                                 child: PetSprite(
                                   fit: true,
-                                  cell: 92 / 18,
+                                  // A bit smaller than the critter's 92 and
+                                  // kept off the corners: its bubbles ("z z",
+                                  // the flag, "?") stay clear of the tool
+                                  // square and the number.
+                                  cell: 78 / 18,
                                   height: 96,
                                   pet: pet,
                                   hat: a.hat,
@@ -676,7 +862,7 @@ class _AgentTileState extends State<AgentTile> {
                                   afterCelebrate: a.unseen
                                       ? CritterPose.hungry
                                       : CritterPose.idle,
-                                  width: _tileDesign - 12,
+                                  width: _tileDesign - 44,
                                 ),
                               ),
                               const SizedBox(height: 6),
@@ -984,9 +1170,12 @@ class _FlyState extends State<_Fly> with SingleTickerProviderStateMixin {
 }
 
 class _FreeCell extends StatefulWidget {
-  const _FreeCell({required this.onOpen});
+  const _FreeCell({required this.onOpen, this.onHold});
 
   final void Function(BuildContext context, GlobalKey key) onOpen;
+
+  /// Press and hold (see AgentsApp.continueSession).
+  final void Function(BuildContext context, GlobalKey key)? onHold;
 
   @override
   State<_FreeCell> createState() => _FreeCellState();
@@ -1000,6 +1189,12 @@ class _FreeCellState extends State<_FreeCell> {
     key: _key,
     behavior: HitTestBehavior.opaque,
     onTap: () => widget.onOpen(context, _key),
+    onLongPress: widget.onHold == null
+        ? null
+        : () {
+            HapticFeedback.mediumImpact();
+            widget.onHold!(context, _key);
+          },
     child: const AgentsEmptyTile(),
   );
 }
@@ -1031,9 +1226,13 @@ class _PageBars extends StatelessWidget {
     required this.attention,
     required this.onTap,
     required this.onAttention,
+    this.showAttention = true,
   });
 
   final int pages;
+
+  /// The mark for the "Needs you" screen, at the far left.
+  final bool showAttention;
 
   /// The page shown; -1 = the "Needs you" screen.
   final int current;
@@ -1054,43 +1253,44 @@ class _PageBars extends StatelessWidget {
         key: const Key('agents-pager'),
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Semantics(
-            button: true,
-            label: attention == 0 ? 'needs you' : '$attention need you',
-            child: GestureDetector(
-              key: const Key('agents-page-attention'),
-              behavior: HitTestBehavior.opaque,
-              onTap: onAttention,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(6, 6, 12, 6),
-                child: Row(
-                  children: [
-                    if (!here && attention > 0) ...[
-                      Text(
-                        '$attention',
-                        key: const Key('agents-attention-count'),
-                        style: DeckHud.rm(15, DeckHud.accent, weight: 600),
-                      ),
-                      const SizedBox(width: 7),
-                    ],
-                    AnimatedContainer(
-                      duration: const Duration(milliseconds: 200),
-                      width: here ? 56 : 30,
-                      height: 10,
-                      decoration: BoxDecoration(
-                        color: here ? DeckHud.accent : null,
-                        border: Border.all(
-                          color: lit ? DeckHud.accent : DeckHud.dim,
-                          width: 2,
+          if (showAttention)
+            Semantics(
+              button: true,
+              label: attention == 0 ? 'needs you' : '$attention need you',
+              child: GestureDetector(
+                key: const Key('agents-page-attention'),
+                behavior: HitTestBehavior.opaque,
+                onTap: onAttention,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(6, 6, 12, 6),
+                  child: Row(
+                    children: [
+                      if (!here && attention > 0) ...[
+                        Text(
+                          '$attention',
+                          key: const Key('agents-attention-count'),
+                          style: DeckHud.rm(15, DeckHud.accent, weight: 600),
                         ),
-                        borderRadius: BorderRadius.circular(5),
+                        const SizedBox(width: 7),
+                      ],
+                      AnimatedContainer(
+                        duration: const Duration(milliseconds: 200),
+                        width: here ? 56 : 30,
+                        height: 10,
+                        decoration: BoxDecoration(
+                          color: here ? DeckHud.accent : null,
+                          border: Border.all(
+                            color: lit ? DeckHud.accent : DeckHud.dim,
+                            width: 2,
+                          ),
+                          borderRadius: BorderRadius.circular(5),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
-          ),
           for (var p = 0; p < pages; p++)
             GestureDetector(
               key: Key('agents-page-$p'),
@@ -1321,3 +1521,26 @@ Widget agentsOwnText(Widget child) => Builder(
     ),
   ),
 );
+
+/// An out-of-usage agent's pet: greyed out and faded.
+class _OutTint extends StatelessWidget {
+  const _OutTint({required this.out, required this.child});
+
+  final bool out;
+  final Widget child;
+
+  static const _grey = ColorFilter.matrix([
+    0.2126, 0.7152, 0.0722, 0, 0, //
+    0.2126, 0.7152, 0.0722, 0, 0, //
+    0.2126, 0.7152, 0.0722, 0, 0, //
+    0, 0, 0, 1, 0,
+  ]);
+
+  @override
+  Widget build(BuildContext context) => out
+      ? Opacity(
+          opacity: 0.5,
+          child: ColorFiltered(colorFilter: _grey, child: child),
+        )
+      : child;
+}
