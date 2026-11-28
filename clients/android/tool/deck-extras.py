@@ -1164,6 +1164,14 @@ def rename_agent(aid, name):
     name = " ".join(name.split())[:80]
     if not name:
         return 400, {"error": "which name?"}
+    try:
+        a = _agent(aid) if isinstance(aid, str) else None
+    except OSError:
+        a = None
+    if a and name == a.get("folder"):
+        # agents deck ignores a /rename equal to the folder name (older
+        # launches used it as the title): it would look like nothing changed.
+        return 400, {"error": "the same as its folder: agents deck ignores that name; add something to it"}
     path = _transcript_of(aid if isinstance(aid, str) else "")
     for attempt in range(3):
         start = os.path.getsize(path) if path else 0

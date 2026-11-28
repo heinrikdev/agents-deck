@@ -57,6 +57,16 @@ class _RenameScreenState extends State<RenameScreen> {
       widget.onClose();
       return;
     }
+    // agents deck ignores a /rename that is just the folder's name (older
+    // launches set that as the title): it would look like nothing happened.
+    if (name == widget.agent.folder) {
+      setState(
+        () => _note =
+            'the same as its folder: agents deck ignores that name. '
+            'Add something, like "$name ·" or "$name app"',
+      );
+      return;
+    }
     if (name.length > 80) {
       setState(() => _note = 'at most 80 characters');
       return;
