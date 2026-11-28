@@ -58,6 +58,13 @@ class _ChatScreenState extends State<ChatScreen> {
     widget.source.snapshot.addListener(_changed);
     _scroll.addListener(_maybeOlder);
     unawaited(_first());
+    // On the Mac, ready to type: autofocus loses to the agent's page under
+    // this one, so ask for the focus once the chat is up.
+    if (Platform.isMacOS) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _focus.requestFocus();
+      });
+    }
     _poll = Timer.periodic(const Duration(seconds: 2), (_) => _newer());
   }
 

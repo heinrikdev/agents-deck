@@ -40,6 +40,21 @@ class _RenameScreenState extends State<RenameScreen> {
   String? _note;
 
   @override
+  void initState() {
+    super.initState();
+    // autofocus loses to the agent's page under this one, which holds the
+    // focus: ask for it once this screen is up, with the name selected.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _focus.requestFocus();
+      _name.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: _name.text.length,
+      );
+    });
+  }
+
+  @override
   void dispose() {
     _name.dispose();
     _focus.dispose();
