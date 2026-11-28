@@ -1,0 +1,47 @@
+# agents deck: tablet and Mac panel
+
+The deck from the desk panel, full screen on an Android tablet (a kiosk, its
+home screen) and on the Mac (the **Agents Panel** app), with Claude's usage on
+the left and the Mac's load on the right. One Flutter app for both, drawn with
+[`clients/flutter/agents_ui`](../flutter/agents_ui).
+
+## What it adds to the deck
+
+- **New agent**: tap a free cell for the folders of `~/projetos` (with search);
+  tap one and Claude starts there (`agentctl new`). **Hold** a free cell to
+  *continue a session*: a folder's conversations, a detail with the last prompt
+  and reply, and Continue (`agentctl resume`).
+- **Inventory pages**: real pages under the deck, always one empty page at the
+  end, and agents shift over when one leaves (no holes).
+- **Chat** (the bubble beside back on an agent's page): the whole conversation,
+  newest at the bottom, and a box to send it a message (typed in now, or queued
+  until its turn ends).
+- **Rename**: tap the agent's name; it goes through Claude's own `/rename`.
+- **Stop** from the tablet (its certificate has the `act` scope), with a guard
+  against the "sessions auto" ghost that could bring a stopped agent back.
+- **Battery** of the device itself, a sound and a buzz on the tablet when an
+  agent finishes, and on the Mac: **1-9** on the first nine tiles of the page as
+  keyboard shortcuts.
+- Agents opened from here go to iTerm2 **side by side** (like cmd-D, up to 4
+  per tab, then a new tab).
+
+## Pieces
+
+| | |
+|---|---|
+| `lib/` | the app (tablet and Mac) |
+| `tool/deck-extras.py` | the Mac-side service: `:7342` (TLS, paired devices) and `extras.sock` beside agentctl's socket (the Mac panel). Usage, CPU/memory/disk, projects, sessions, new/continue/stop/rename, chat. LaunchAgent `dev.raiget.agentsdeck-extras` |
+| `tool/usb-link.sh` | keeps the tablet linked over USB (`adb reverse`), tells it the Mac's Wi-Fi address, keeps it landscape |
+| `tool/side-by-side.py` | `claude lado`: an iTerm window with the deck's agents in columns |
+| `tool/panel_icon.js` | the Agents Panel icon |
+
+## Build
+
+```sh
+flutter build apk --release --target-platform android-arm64   # tablet
+flutter build macos --release                                  # Agents Panel.app
+```
+
+The tile numbers on the Mac use PP Neue Machina Ultrabold, which is not in the
+repository (a licensed font): put `PPNeueMachina-Ultrabold.otf` in `fonts/`
+before building, or drop the `fonts:` entry from `pubspec.yaml`.

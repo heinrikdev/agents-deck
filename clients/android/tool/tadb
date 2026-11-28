@@ -1,0 +1,12 @@
+#!/bin/sh
+# adb on the agents deck tablet over whichever link is up: the USB cable, else
+# Wi-Fi (the address usb-link.sh remembers). Usage: tool/tadb shell ..., tool/tadb install ...
+ADB="$HOME/Library/Android/sdk/platform-tools/adb"
+SERIAL="${AGENTSDECK_TABLET:-R9XNC0142MK}"
+if [ "$("$ADB" -s "$SERIAL" get-state 2>/dev/null)" = device ]; then
+  exec "$ADB" -s "$SERIAL" "$@"
+fi
+tip=$(cat "$HOME/Library/Caches/agentsdeck-tablet-ip" 2>/dev/null)
+[ -n "$tip" ] || { echo "tablet: not on USB and no Wi-Fi address known yet (plug it in once)" >&2; exit 1; }
+"$ADB" devices | grep -q "^$tip:5555[[:space:]]*device" || "$ADB" connect "$tip:5555" >/dev/null 2>&1
+exec "$ADB" -s "$tip:5555" "$@"
