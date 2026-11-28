@@ -1157,6 +1157,16 @@ def _renamed_in(path, start, name):
         return False
 
 
+def _append_title(path, title):
+    """A custom-title line, as Claude writes for /rename, at the end of the
+    transcript (one small append: safe beside Claude's own appends)."""
+    sid = os.path.basename(os.path.realpath(path))[:-6]
+    line = json.dumps({"type": "custom-title", "customTitle": title, "sessionId": sid},
+                      ensure_ascii=False, separators=(",", ":")) + "\n"
+    with open(os.path.realpath(path), "a", encoding="utf-8") as f:
+        f.write(line)
+
+
 def rename_agent(aid, name):
     """(status, body): `/rename <name>` into the agent, until Claude takes it."""
     if not isinstance(name, str):
@@ -1168,10 +1178,12 @@ def rename_agent(aid, name):
         a = _agent(aid) if isinstance(aid, str) else None
     except OSError:
         a = None
-    if a and name == a.get("folder"):
-        # agents deck ignores a /rename equal to the folder name (older
-        # launches used it as the title): it would look like nothing changed.
-        return 400, {"error": "the same as its folder: agents deck ignores that name; add something to it"}
+    # agents deck ignores a /rename equal to the folder name (older launches
+    # used it as the title). Claude trims spaces and agentctl won't press
+    # Enter on text it can't see typed, so: rename as asked, then add a title
+    # line with a zero-width space at the end (looks the same, agents deck
+    # takes it).
+    same_as_folder = bool(a) and name == a.get("folder")
     path = _transcript_of(aid if isinstance(aid, str) else "")
     for attempt in range(3):
         start = os.path.getsize(path) if path else 0
@@ -1181,6 +1193,8 @@ def rename_agent(aid, name):
         for _ in range(16):
             time.sleep(0.5)
             if _renamed_in(path, start, name):
+                if same_as_folder:
+                    _append_title(path, name + "\u200b")
                 return 200, {"id": aid, "name": name}
         log(f"rename {aid}: Claude didn't take it (try {attempt + 1})")
         time.sleep(2)
