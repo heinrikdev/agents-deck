@@ -923,6 +923,51 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('the spare page shows only once the last page is full', (
+    tester,
+  ) async {
+    Future<void> pump(int n) async {
+      final fixture = FakeAgentsSource.demo().toJson();
+      final base = (fixture['agents'] as List).cast<Map<String, dynamic>>();
+      final source = FakeAgentsSource.fromState({
+        ...fixture,
+        'agents': [
+          for (var i = 0; i < n; i++)
+            {
+              ...base[i % base.length],
+              'id': 'a${i.toString().padLeft(5, '0')}',
+              'slot': i,
+              'title': 'agent-$i',
+            },
+        ],
+      });
+      tester.view.physicalSize = const Size(720, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: AgentsApp(
+              key: ValueKey(n),
+              source: source,
+              animate: false,
+              sparePage: true,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+    }
+
+    await pump(3);
+    expect(find.byKey(const Key('agents-page-1')), findsNothing);
+    await pump(16);
+    expect(find.byKey(const Key('agents-page-1')), findsOneWidget);
+    await pump(19);
+    expect(find.byKey(const Key('agents-page-1')), findsOneWidget);
+    expect(find.byKey(const Key('agents-page-2')), findsNothing);
+  });
+
   testWidgets('16 agents or fewer: one page bar after the "Needs you" mark', (
     tester,
   ) async {

@@ -105,7 +105,8 @@ class AgentsApp extends StatefulWidget {
   /// each agent on its own one (an inventory).
   final bool needsYouPage;
 
-  /// One empty page always waits after the last one in use.
+  /// An empty page after the last one, once that one is full (and while a
+  /// tile is dragged, to take it to a new page).
   final bool sparePage;
 
   @override
@@ -132,6 +133,7 @@ class _AgentsAppState extends State<AgentsApp> {
   @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_anyKey);
+    _dragEnd?.cancel();
     widget.visible?.removeListener(_syncClocks);
     _pager.dispose();
     _gridClock.dispose();
@@ -413,7 +415,19 @@ class _AgentsAppState extends State<AgentsApp> {
           data: id,
           delay: const Duration(milliseconds: 350),
           hapticFeedbackOnStart: false,
-          onDragStarted: () => _dragAt = DateTime.now(),
+          onDragStarted: () => setState(() {
+            _dragAt = DateTime.now();
+            _dragEnd?.cancel();
+            _dragging = true;
+          }),
+          // A moment more, so a tile dropped on the new page finds it there
+          // until the deck has moved it.
+          onDragEnd: (_) {
+            _dragEnd?.cancel();
+            _dragEnd = Timer(const Duration(milliseconds: 1500), () {
+              if (mounted) setState(() => _dragging = false);
+            });
+          },
           feedback: SizedBox(
             width: box.maxWidth,
             height: box.maxHeight,
@@ -429,6 +443,8 @@ class _AgentsAppState extends State<AgentsApp> {
   /// When the last tile drag began: an edge it starts on doesn't flip the
   /// page until the drag leaves it and comes back.
   DateTime _dragAt = DateTime.fromMillisecondsSinceEpoch(0);
+  bool _dragging = false;
+  Timer? _dragEnd;
 
   bool get _edgeArmable =>
       DateTime.now().difference(_dragAt) > const Duration(milliseconds: 250);
@@ -461,7 +477,12 @@ class _AgentsAppState extends State<AgentsApp> {
     _watchFlights(state);
     _reportView(state);
     final last = state.agents.map((a) => a.slot).fold(0, math.max);
-    final pages = last ~/ _cells + 1 + (widget.sparePage ? 1 : 0);
+    final lastPage = last ~/ _cells;
+    final lastFull =
+        state.agents.where((a) => a.slot ~/ _cells == lastPage).length >=
+        _cells;
+    final pages =
+        lastPage + 1 + (widget.sparePage && (lastFull || _dragging) ? 1 : 0);
     final lastView = pages - 1 + _off;
     if (_view > lastView) _view = lastView;
     final hot = {

@@ -11,8 +11,8 @@ the left and the Mac's load on the right. One Flutter app for both, drawn with
   tap one and Claude starts there (`agentctl new`). **Hold** a free cell to
   *continue a session*: a folder's conversations, a detail with the last prompt
   and reply, and Continue (`agentctl resume`).
-- **Inventory pages**: real pages under the deck, always one empty page at the
-  end, and agents shift over when one leaves (no holes, page by page). Drag a
+- **Inventory pages**: real pages under the deck, a new empty page once the last
+  one fills up, and agents shift over when one leaves (no holes, page by page). Drag a
   tile onto a page's bar (or to a side of the screen and hold) to take it to
   another page.
 - **Chat** (the bubble beside back on an agent's page): the whole conversation,
