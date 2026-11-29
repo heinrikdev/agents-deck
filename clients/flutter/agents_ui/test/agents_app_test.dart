@@ -877,6 +877,52 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a tile dragged to another page: its bar, or hold to turn', (
+    tester,
+  ) async {
+    final fixture = FakeAgentsSource.demo().toJson();
+    final base = (fixture['agents'] as List).cast<Map<String, dynamic>>();
+    final agents = [
+      for (var i = 0; i < 20; i++)
+        {
+          ...base[i % base.length],
+          'id': 'a${i.toString().padLeft(5, '0')}',
+          'slot': i,
+          'title': 'agent-$i',
+        },
+    ];
+    final source = FakeAgentsSource.fromState({...fixture, 'agents': agents});
+    await _pumpApp(tester, source);
+
+    // Let go on page 2's bar: the first free cell there (slot 20).
+    var g = await tester.startGesture(tester.getCenter(find.text('agent-3')));
+    await tester.pump(const Duration(milliseconds: 500));
+    await g.moveTo(tester.getCenter(find.byKey(const Key('agents-page-1'))));
+    await tester.pump();
+    await g.up();
+    await tester.pumpAndSettle();
+    var call = source.calls.lastWhere((c) => c.$1 == 'move');
+    expect((call.$2, call.$3?['slot']), ('a00003', 20));
+    expect(find.text('agent-3'), findsNothing); // still on page 1 here
+
+    // Hold on the bar: page 2 shows, and the tile goes in the cell it's
+    // dropped on.
+    g = await tester.startGesture(tester.getCenter(find.text('agent-4')));
+    await tester.pump(const Duration(milliseconds: 500));
+    await g.moveTo(tester.getCenter(find.byKey(const Key('agents-page-1'))));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pumpAndSettle();
+    expect(find.text('agent-16'), findsOneWidget);
+    await g.moveTo(tester.getCenter(find.byType(AgentsEmptyTile).last));
+    await tester.pump();
+    await g.up();
+    await tester.pumpAndSettle();
+    call = source.calls.lastWhere((c) => c.$1 == 'move');
+    expect((call.$2, call.$3?['slot']), ('a00004', 31));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('16 agents or fewer: one page bar after the "Needs you" mark', (
     tester,
   ) async {

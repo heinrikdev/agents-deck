@@ -47,8 +47,6 @@ void main() {
   runApp(TabletDeck(source: source, extras: extras, battery: battery));
 }
 
-/// When an agent leaves, the ones after it move up to close the gap, as in
-/// an inventory: the deck keeps no holes where an agent used to be.
 /// The deck's client, but Stop and Focus go through deck-extras on the Mac:
 /// the tablet's cert only has the act scope (dismiss wants admin), and Focus
 /// there opens a terminal for an agent none shows.
@@ -109,11 +107,18 @@ class DoneAlert {
   }
 }
 
+/// No holes, per page: when an agent leaves (or one is dragged to another
+/// page), each page closes its gaps, the agents after a gap shifting over;
+/// and a page left empty between others is taken out, the pages after it
+/// moving up. Agents stay on the page they were put on.
 class DeckCompactor {
   DeckCompactor(this.source);
 
+  static const _cells = 16;
+
   final AgentsSource source;
   Set<String> _seen = const {};
+  Map<String, int> _pages = const {};
   bool _first = true;
   bool _busy = false;
 
@@ -123,11 +128,16 @@ class DeckCompactor {
     final agents = source.snapshot.value.state?.agents;
     if (agents == null) return;
     final ids = {for (final a in agents) a.id};
+    final pages = {for (final a in agents) a.id: a.slot ~/ _cells};
     // On the first state too: holes left while the app was closed.
     final left = _first || _seen.difference(ids).isNotEmpty;
+    final moved = pages.entries.any(
+      (e) => _pages[e.key] != null && _pages[e.key] != e.value,
+    );
     _first = false;
     _seen = ids;
-    if (left) unawaited(_compact());
+    _pages = pages;
+    if (left || moved) unawaited(_compact());
   }
 
   Future<void> _compact() async {
@@ -138,9 +148,19 @@ class DeckCompactor {
       await Future<void>.delayed(const Duration(milliseconds: 600));
       final agents = [...?source.snapshot.value.state?.agents]
         ..sort((a, b) => a.slot.compareTo(b.slot));
-      for (final (i, a) in agents.indexed) {
-        // Every slot before i is taken by then, so slot i is free.
-        if (a.slot != i) await source.move(a.id, i);
+      // The pages that have agents, in order, become pages 0, 1, 2...
+      final rank = <int, int>{};
+      for (final a in agents) {
+        rank.putIfAbsent(a.slot ~/ _cells, () => rank.length);
+      }
+      final used = <int, int>{};
+      for (final a in agents) {
+        final page = rank[a.slot ~/ _cells]!;
+        final i = used[page] = (used[page] ?? -1) + 1;
+        // Targets grow with the slot and never pass it, so every agent
+        // before this one has already left this target.
+        final target = page * _cells + i;
+        if (a.slot != target) await source.move(a.id, target);
       }
     } finally {
       _busy = false;

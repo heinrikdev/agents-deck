@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -412,6 +413,7 @@ class _AgentsAppState extends State<AgentsApp> {
           data: id,
           delay: const Duration(milliseconds: 350),
           hapticFeedbackOnStart: false,
+          onDragStarted: () => _dragAt = DateTime.now(),
           feedback: SizedBox(
             width: box.maxWidth,
             height: box.maxHeight,
@@ -422,6 +424,32 @@ class _AgentsAppState extends State<AgentsApp> {
         );
       },
     );
+  }
+
+  /// When the last tile drag began: an edge it starts on doesn't flip the
+  /// page until the drag leaves it and comes back.
+  DateTime _dragAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  bool get _edgeArmable =>
+      DateTime.now().difference(_dragAt) > const Duration(milliseconds: 250);
+
+  /// A tile dropped on another page (its bar, or a screen edge): the first
+  /// free cell there. A full page takes nothing.
+  void _dropOnPage(int page, String id) {
+    final state = _shown;
+    if (state == null || page < 0) return;
+    Agent? a;
+    for (final x in state.agents) {
+      if (x.id == id) a = x;
+    }
+    if (a == null || a.slot ~/ _cells == page) return;
+    final taken = {for (final x in state.agents) x.slot};
+    for (var s = page * _cells; s < (page + 1) * _cells; s++) {
+      if (!taken.contains(s)) {
+        unawaited(widget.source.move(id, s));
+        return;
+      }
+    }
   }
 
   /// Pages of 16 slots (page = slot ~/ 16), side by side, with the "Needs
@@ -476,25 +504,70 @@ class _AgentsAppState extends State<AgentsApp> {
                 ),
               ),
             Expanded(
-              child: PageView.builder(
-                key: const Key('agents-pages'),
-                controller: _pager,
-                itemCount: pages + _off,
-                onPageChanged: (v) => setState(() => _view = v),
-                itemBuilder: (context, v) => v < _off
-                    ? AttentionScreen(
-                        needsYou: needsYou,
-                        tile: (a) => AgentTile(
-                          key: ValueKey('attention-tile-${a.id}'),
-                          agent: a,
-                          state: state,
-                          onOpen: _open,
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: PageView.builder(
+                      key: const Key('agents-pages'),
+                      controller: _pager,
+                      itemCount: pages + _off,
+                      onPageChanged: (v) => setState(() => _view = v),
+                      itemBuilder: (context, v) => v < _off
+                          ? AttentionScreen(
+                              needsYou: needsYou,
+                              tile: (a) => AgentTile(
+                                key: ValueKey('attention-tile-${a.id}'),
+                                agent: a,
+                                state: state,
+                                onOpen: _open,
+                              ),
+                            )
+                          : DeckGrid(
+                              cells: _cellsFor(state, v - _off),
+                              square: false,
+                            ),
+                    ),
+                  ),
+                  // Drag a tile to a side and hold: the page turns, to drop
+                  // it on a cell there (or let go on the edge: first free).
+                  for (final step in const [-1, 1])
+                    Positioned(
+                      top: 0,
+                      bottom: 0,
+                      left: step < 0 ? 0 : null,
+                      right: step > 0 ? 0 : null,
+                      width: 30,
+                      child: _FlipZone(
+                        repeat: true,
+                        armable: () => _edgeArmable,
+                        onFlip: () =>
+                            _goTo((_view + step).clamp(_off, lastView)),
+                        onDrop: (id) => _dropOnPage(_view - _off, id),
+                        builder: (hover) => IgnorePointer(
+                          child: AnimatedOpacity(
+                            duration: const Duration(milliseconds: 150),
+                            opacity: hover ? 1 : 0,
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: step < 0
+                                      ? Alignment.centerLeft
+                                      : Alignment.centerRight,
+                                  end: step < 0
+                                      ? Alignment.centerRight
+                                      : Alignment.centerLeft,
+                                  colors: [
+                                    DeckHud.accent.withValues(alpha: 0.55),
+                                    DeckHud.accent.withValues(alpha: 0),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
                         ),
-                      )
-                    : DeckGrid(
-                        cells: _cellsFor(state, v - _off),
-                        square: false,
                       ),
+                    ),
+                ],
               ),
             ),
             SizedBox(
@@ -507,6 +580,7 @@ class _AgentsAppState extends State<AgentsApp> {
                 showAttention: widget.needsYouPage,
                 onTap: (p) => _goTo(p + _off),
                 onAttention: () => _goTo(0),
+                onDropOnPage: _dropOnPage,
               ),
             ),
           ],
@@ -1227,9 +1301,14 @@ class _PageBars extends StatelessWidget {
     required this.onTap,
     required this.onAttention,
     this.showAttention = true,
+    this.onDropOnPage,
   });
 
   final int pages;
+
+  /// A tile dragged onto a page's bar: hold there and that page shows (to
+  /// drop on a cell), or let go on the bar for its first free cell.
+  final void Function(int page, String id)? onDropOnPage;
 
   /// The mark for the "Needs you" screen, at the far left.
   final bool showAttention;
@@ -1292,28 +1371,35 @@ class _PageBars extends StatelessWidget {
               ),
             ),
           for (var p = 0; p < pages; p++)
-            GestureDetector(
-              key: Key('agents-page-$p'),
-              behavior: HitTestBehavior.opaque,
-              onTap: () => onTap(p),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 6,
-                  vertical: 12,
-                ),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 200),
-                  width: p == current ? 56 : 30,
-                  height: 8,
-                  decoration: BoxDecoration(
-                    // Where you are is always bright; other pages turn
-                    // orange when an agent there needs you.
-                    color: p == current
-                        ? DeckHud.ink
-                        : (hot.contains(p)
-                              ? DeckHud.accent
-                              : const Color(0xFF2A2925)),
-                    borderRadius: BorderRadius.circular(4),
+            _FlipZone(
+              onFlip: () => onTap(p),
+              onDrop: (id) => onDropOnPage?.call(p, id),
+              builder: (hover) => GestureDetector(
+                key: Key('agents-page-$p'),
+                behavior: HitTestBehavior.opaque,
+                onTap: () => onTap(p),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 12,
+                  ),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 200),
+                    width: p == current || hover ? 56 : 30,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      // Where you are is always bright; other pages turn
+                      // orange when an agent there needs you (or a tile is
+                      // dragged over them).
+                      color: hover
+                          ? DeckHud.accent
+                          : p == current
+                          ? DeckHud.ink
+                          : (hot.contains(p)
+                                ? DeckHud.accent
+                                : const Color(0xFF2A2925)),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
                   ),
                 ),
               ),
@@ -1322,6 +1408,68 @@ class _PageBars extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A drop zone that turns the page: hover a dragged tile over it for a
+/// moment and [onFlip] runs (again and again with [repeat]); let go on it
+/// and [onDrop] gets the agent.
+class _FlipZone extends StatefulWidget {
+  const _FlipZone({
+    required this.onFlip,
+    required this.onDrop,
+    required this.builder,
+    this.repeat = false,
+    this.armable,
+  });
+
+  final VoidCallback onFlip;
+  final ValueChanged<String> onDrop;
+  final Widget Function(bool hover) builder;
+  final bool repeat;
+
+  /// False: a drag entering now doesn't start the timer.
+  final bool Function()? armable;
+
+  @override
+  State<_FlipZone> createState() => _FlipZoneState();
+}
+
+class _FlipZoneState extends State<_FlipZone> {
+  Timer? _timer;
+
+  void _arm() {
+    _timer?.cancel();
+    _timer = Timer(const Duration(milliseconds: 550), () {
+      if (!mounted) return;
+      widget.onFlip();
+      if (widget.repeat) _arm();
+    });
+  }
+
+  void _disarm() {
+    _timer?.cancel();
+    _timer = null;
+  }
+
+  @override
+  void dispose() {
+    _disarm();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => DragTarget<String>(
+    onWillAcceptWithDetails: (_) {
+      if (widget.armable?.call() ?? true) _arm();
+      return true;
+    },
+    onLeave: (_) => _disarm(),
+    onAcceptWithDetails: (d) {
+      _disarm();
+      widget.onDrop(d.data);
+    },
+    builder: (context, candidates, _) => widget.builder(candidates.isNotEmpty),
+  );
 }
 
 class _OfflineChip extends StatelessWidget {
