@@ -1,0 +1,54 @@
+# Agents Panel (Mac DMG) and the tablet APK, built on the self-hosted runner
+# on the owner's Mac (no GitHub-hosted minutes) and published as a release
+# on every push to main that touches them. Only push and manual runs: no
+# pull_request trigger, so nobody else's code runs on that Mac.
+name: panel
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - clients/android/**
+      - clients/flutter/agents_ui/**
+      - .github/workflows/panel.yml
+  workflow_dispatch:
+
+concurrency:
+  group: panel
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    if: github.repository == 'heinrikdev/agents-panel'
+    runs-on: [self-hosted, macOS, agents-panel]
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build APK and DMG
+        run: clients/android/tool/build-release.sh "$RUNNER_TEMP/release"
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="panel-$(date +%Y%m%d-%H%M)-${GITHUB_SHA::7}"
+          subject="$(git log -1 --format=%s)"
+          gh release create "$tag" \
+            "$RUNNER_TEMP/release/Agents-Panel.dmg" \
+            "$RUNNER_TEMP/release/agents-deck-tablet.apk" \
+            "$RUNNER_TEMP/release/SHA256SUMS" \
+            --target "$GITHUB_SHA" --latest \
+            --title "Agents Panel $(date +%d/%m/%Y\ %H:%M)" \
+            --notes "$subject
+
+          - **Agents-Panel.dmg**: o painel no Mac (abra e rode Instalar.command)
+          - **agents-deck-tablet.apk**: o app do tablet"
+          # Keep the last 5 builds.
+          gh release list --limit 100 --json tagName,createdAt \
+            -q '[.[] | select(.tagName | startswith("panel-"))] | sort_by(.createdAt) | reverse | .[5:] | .[].tagName' |
+            while read -r old; do gh release delete "$old" --yes --cleanup-tag; done

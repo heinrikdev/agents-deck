@@ -47,3 +47,9 @@ flutter build macos --release                                  # Agents Panel.ap
 The tile numbers on the Mac use PP Neue Machina Ultrabold, which is not in the
 repository (a licensed font): put `PPNeueMachina-Ultrabold.otf` in `fonts/`
 before building, or drop the `fonts:` entry from `pubspec.yaml`.
+
+Or both plus the DMG: `tool/build-release.sh [out-dir]` (tests, APK, the
+app, `Agents-Panel.dmg` with `dmg/`'s installer). On every push to `main`,
+`.github/workflows/panel.yml` runs it on a self-hosted runner on the Mac
+(label `agents-panel`, in `~/actions-runner/agents-panel`, a LaunchAgent) and
+publishes a release with the DMG and the APK, keeping the last five.

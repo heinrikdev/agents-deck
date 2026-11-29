@@ -1,0 +1,36 @@
+AGENTS PANEL — versão modificada do agents deck (github.com/brushknight/agents-deck)
+
+O que é: o deck dos agentes do Claude Code em tela cheia no Mac, com:
+  • novo agente numa pasta de projetos (toque num quadrado vazio; segure pra
+    continuar uma conversa antiga)
+  • "continue a session": histórico de conversas por pasta
+  • chat com cada agente (histórico inteiro + mandar mensagem), rename tocando
+    no nome, STOP, focus terminal
+  • números 1–9 nos quadrados: aperte 1–9 pra abrir o agente
+  • uso do Claude (hoje/semana), CPU, memória, disco, bateria
+
+PRECISA ANTES
+  1. agents deck instalado e aberto uma vez:
+     https://github.com/brushknight/agents-deck/releases
+  2. Claude Code logado, e tmux (brew install tmux)
+  3. Python 3 (vem com: xcode-select --install)
+
+INSTALAR
+  Clique com o botão direito em "Instalar.command" → Abrir → Abrir
+  (o macOS bloqueia o clique duplo por não ser de desenvolvedor identificado).
+  Ele copia o app pra ~/Applications, liga o serviço deck-extras e abre o painel.
+  Na primeira vez o macOS pode pedir acesso às Chaves (pra ler o uso do Claude)
+  e ao iTerm/Terminal (pra abrir os agentes): permita.
+
+PASTA DE PROJETOS
+  "New agent" lista as subpastas de ~/projetos, ~/Projects, ~/Developer, ~/code…
+  (a primeira que existir). Pra escolher outra, crie
+  ~/.config/agentsdeck-extras.json com:  {"projects": "~/minha/pasta"}
+  e rode o Instalar.command de novo.
+
+ABRIR DEPOIS
+  ~/Applications/Agents Panel.app  (ou: open -a "Agents Panel")
+  Os agentes abrem no iTerm2, lado a lado (até 4 por aba).
+
+DESINSTALAR
+  Botão direito em "Desinstalar.command" → Abrir.
