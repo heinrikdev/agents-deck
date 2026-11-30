@@ -992,19 +992,42 @@ TMUX = next(
 )
 
 
-def _last_pane_get():
+def _last_pane():
+    """(session id, tty) of the last pane opened here, or (None, None)."""
     try:
         with open(LAST_PANE_FILE) as f:
-            return f.read().strip() or None
+            sid, _, tty = f.read().strip().partition("|")
+            return sid or None, tty or None
     except OSError:
-        return None
+        return None, None
 
 
-def _last_pane_set(sid):
+def _last_pane_set(sid, tty=""):
     try:
         with open(LAST_PANE_FILE, "w") as f:
-            f.write(sid or "")
+            f.write(f"{sid or ''}|{tty or ''}")
     except OSError:
+        pass
+
+
+def _iterm_to_front(ttys, last_tty):
+    """Brings iTerm up before its tabs are touched: with the panel full
+    screen in its own Space, iTerm's AppleScript stalls (a split, a new tab)
+    until its window is on screen again. iTerm's StealFocus escape, written
+    to a tab showing an agent, switches to that window's Space; with none,
+    LaunchServices opens iTerm."""
+    for tty in ([last_tty] if last_tty in ttys else []) + ttys:
+        try:
+            with open(tty, "w") as f:
+                f.write("\x1b]1337;StealFocus\x07")
+            time.sleep(0.6)  # the Space switch
+            return
+        except OSError:
+            continue
+    try:
+        subprocess.run(["open", "-a", "iTerm"], capture_output=True, timeout=10)
+        time.sleep(0.6)
+    except (OSError, subprocess.TimeoutExpired):
         pass
 
 
@@ -1031,10 +1054,14 @@ def open_terminal(agent, title):
     # you detach). Not `... with default profile command`: iTerm keeps that
     # command in the pane's profile and every cmd-D would attach the same agent.
     cmd = f"exec '{AGENTCTL}' attach {agent}"
-    last = esc(_last_pane_get() or "")
-    ttys = "{" + ", ".join(f'"{t}"' for t in _agent_ttys()) + "}"
+    last_id, last_tty = _last_pane()
+    last = esc(last_id or "")
+    agent_ttys = _agent_ttys()
+    ttys = "{" + ", ".join(f'"{t}"' for t in agent_ttys) + "}"
+    _iterm_to_front(agent_ttys, last_tty)
     script = f"""
 tell application "iTerm2"
+  activate
   set s to missing value
   set lastId to "{last}"
   set agentTtys to {ttys}
@@ -1089,19 +1116,23 @@ tell application "iTerm2"
   set name of s to "{esc(title)}"
   tell s to select
   activate
-  return id of s
+  return (id of s) & "|" & (tty of s)
 end tell
 """
     try:
-        r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=15)
+        r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=30)
         if r.returncode != 0:
             log(f"iTerm: {r.stderr.strip()}")
             return False
-        _last_pane_set(r.stdout.strip())
+        sid, _, tty = r.stdout.strip().partition("|")
+        _last_pane_set(sid, tty)
         with watched_lock:
             watched[agent] = 0
             _save_watched()
         return True
+    except subprocess.TimeoutExpired:
+        log("iTerm: no answer in 30s (opening a tab)")
+        return False
     except (OSError, subprocess.TimeoutExpired) as e:
         log(f"iTerm: {e}")
         return False

@@ -357,6 +357,7 @@ class _TabletDeckState extends State<TabletDeck> {
                                 // always an empty one at the end.
                                 needsYouPage: false,
                                 sparePage: true,
+                                dimClosed: true,
                                 // A free cell or the empty deck: start
                                 // Claude in a folder of ~/projetos.
                                 // "chat" on an agent's page: its whole

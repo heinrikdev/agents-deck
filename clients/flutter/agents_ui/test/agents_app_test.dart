@@ -968,6 +968,46 @@ void main() {
     expect(find.byKey(const Key('agents-page-2')), findsNothing);
   });
 
+  testWidgets('dimClosed: a done agent no terminal shows reads "closed"', (
+    tester,
+  ) async {
+    Future<void> pump({required bool attached}) async {
+      final fixture = FakeAgentsSource.demo().toJson();
+      final source = FakeAgentsSource.fromState({
+        ...fixture,
+        'agents': [
+          for (final a
+              in (fixture['agents'] as List).cast<Map<String, dynamic>>())
+            {...a, 'attached': attached},
+        ],
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: AgentsApp(
+              key: ValueKey(attached),
+              source: source,
+              animate: false,
+              dimClosed: true,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+    }
+
+    await pump(attached: false);
+    expect(find.text('closed · 1h ago'), findsOneWidget);
+    expect(find.text('done · 1h ago'), findsNothing);
+    // Working, asking or hungry agents keep their line.
+    expect(find.text('hungry · feed me'), findsOneWidget);
+    expect(find.text('edit · 41% ctx'), findsOneWidget);
+
+    await pump(attached: true);
+    expect(find.text('done · 1h ago'), findsOneWidget);
+    expect(find.textContaining('closed ·'), findsNothing);
+  });
+
   testWidgets('16 agents or fewer: one page bar after the "Needs you" mark', (
     tester,
   ) async {

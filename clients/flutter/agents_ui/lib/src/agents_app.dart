@@ -49,6 +49,7 @@ class AgentsApp extends StatefulWidget {
     this.tileNumberStyle,
     this.needsYouPage = true,
     this.sparePage = false,
+    this.dimClosed = false,
   }) : assert(
          (openCard == null) == (cardHost == null),
          'openCard and cardHost come together',
@@ -108,6 +109,10 @@ class AgentsApp extends StatefulWidget {
   /// An empty page after the last one, once that one is full (and while a
   /// tile is dragged, to take it to a new page).
   final bool sparePage;
+
+  /// Agents no terminal shows (alive in tmux, their tab closed) drawn
+  /// faded, "closed · 1d ago": the deck tells the open ones apart.
+  final bool dimClosed;
 
   @override
   State<AgentsApp> createState() => _AgentsAppState();
@@ -713,6 +718,7 @@ class _AgentsAppState extends State<AgentsApp> {
                       tileKey: _keyFor(a),
                       number: _numberOf(slot - start),
                       numberStyle: widget.tileNumberStyle,
+                      dimClosed: widget.dimClosed,
                     ),
                     leave: false,
                   )
@@ -724,6 +730,7 @@ class _AgentsAppState extends State<AgentsApp> {
                     tileKey: _keyFor(a),
                     number: _numberOf(slot - start),
                     numberStyle: widget.tileNumberStyle,
+                    dimClosed: widget.dimClosed,
                   ),
           )
         else
@@ -770,6 +777,7 @@ class AgentTile extends StatefulWidget {
     this.tileKey,
     this.number,
     this.numberStyle,
+    this.dimClosed = false,
   });
 
   final Agent agent;
@@ -784,6 +792,10 @@ class AgentTile extends StatefulWidget {
   /// AgentsApp.tileNumberStyle).
   final int? number;
   final TextStyle? numberStyle;
+
+  /// Faded, "closed · …", when no terminal shows it (see
+  /// AgentsApp.dimClosed).
+  final bool dimClosed;
 
   @override
   State<AgentTile> createState() => _AgentTileState();
@@ -800,6 +812,14 @@ class _AgentTileState extends State<AgentTile> {
     final look = AgentLook.of(a);
     // Out of usage: an orange edge, the pet dimmed, until when it is back.
     final out = a.needsYou ? null : widget.state.outUntil(a);
+    // Done, and no terminal shows it: its tab was closed (it lives on in
+    // tmux; focus terminal opens it again).
+    final closed =
+        widget.dimClosed &&
+        !a.attached &&
+        !a.external &&
+        !a.hungry &&
+        (a.status == AgentStatus.idle || a.status == AgentStatus.unknown);
     return Pressable(
       key: _tileKey,
       onTap: () => widget.onOpen(context, _tileKey, a),
@@ -935,7 +955,7 @@ class _AgentTileState extends State<AgentTile> {
                               const SizedBox(height: 8),
                               // Out of usage: grey and faded, clearly off.
                               _OutTint(
-                                out: out != null,
+                                out: out != null || closed,
                                 child: PetSprite(
                                   fit: true,
                                   // A bit smaller than the critter's 92 and
@@ -963,37 +983,46 @@ class _AgentTileState extends State<AgentTile> {
                               const SizedBox(height: 6),
                             ] else ...[
                               const SizedBox(height: 30),
-                              CritterSprite(
-                                pose: critterPoseOf(
-                                  a,
-                                  inStatus: widget.state.inStatus(a),
+                              _OutTint(
+                                out: closed,
+                                child: CritterSprite(
+                                  pose: critterPoseOf(
+                                    a,
+                                    inStatus: widget.state.inStatus(a),
+                                  ),
+                                  celebrateUntil: DateTime.now().add(
+                                    critterCelebration -
+                                        widget.state.inStatus(a),
+                                  ),
+                                  afterCelebrate: a.unseen
+                                      ? CritterPose.hungry
+                                      : CritterPose.idle,
+                                  species: critterSpeciesFor(a.tool),
+                                  hat: a.hat,
+                                  centerBody: true,
+                                  width: 92,
+                                  body: c(look.body),
+                                  bubble: look.bubble == null
+                                      ? null
+                                      : c(look.bubble!),
+                                  cut: fill,
                                 ),
-                                celebrateUntil: DateTime.now().add(
-                                  critterCelebration - widget.state.inStatus(a),
-                                ),
-                                afterCelebrate: a.unseen
-                                    ? CritterPose.hungry
-                                    : CritterPose.idle,
-                                species: critterSpeciesFor(a.tool),
-                                hat: a.hat,
-                                centerBody: true,
-                                width: 92,
-                                body: c(look.body),
-                                bubble: look.bubble == null
-                                    ? null
-                                    : c(look.bubble!),
-                                cut: fill,
                               ),
                               const SizedBox(height: 14),
                             ],
                             _line(
                               a.title,
-                              DeckHud.mono(size: 16, color: c(look.label)),
+                              DeckHud.mono(
+                                size: 16,
+                                color: c(closed ? look.meta : look.label),
+                              ),
                             ),
                             const SizedBox(height: 5),
                             _line(
                               out != null
                                   ? 'out · ${resetText(out)}'
+                                  : closed
+                                  ? 'closed · ${shortDuration(widget.state.inStatus(a))} ago'
                                   : agentMetaLine(a, widget.state),
                               DeckHud.mono(
                                 size: 12.5,
