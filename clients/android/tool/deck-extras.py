@@ -19,7 +19,10 @@ first); POST /v1/new {"name": "<folder>"} starts a Claude agent in one of them
 ~/projetos, never a path.
 
 GET /v1/sessions lists Claude's conversations on this Mac (newest first),
-GET /v1/sessions/<id> one with its last prompt and reply, and
+GET /v1/sessions/<id> one with its last prompt and reply,
+GET /v1/search?q=<words>[&folder=<name>] the conversations whose title or
+what was said (you or Claude) has those words, accents and case aside, each
+with the spot it was said (the newest), and
 POST /v1/resume {"id": "<session>"} continues one (agentctl resume <id> -d).
 POST /v1/focus {"id": "<agent>"} brings its terminal up, or opens one.
 GET  /v1/chat/<agent>?from=N | ?before=N  an agent's conversation (its
@@ -53,6 +56,7 @@ import ssl
 import subprocess
 import threading
 import time
+import unicodedata
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -753,6 +757,125 @@ def session(sid):
     return None
 
 
+# Search: what was said in each conversation (your prompts and Claude's
+# replies, no tool output), kept in memory and read on from where it stopped
+# as the files grow. 66 transcripts of 4 GB hold ~7 MB of it.
+_said = {}  # path -> {"off": bytes read, "msgs": [(role, text)]}
+_said_lock = threading.Lock()
+
+
+def _said_in(path):
+    """The file's messages, reading only what was added since last time."""
+    size = os.path.getsize(path)
+    e = _said.get(path)
+    if e is None or size < e["off"]:
+        e = _said[path] = {"off": 0, "msgs": []}
+    if size == e["off"]:
+        return e["msgs"]
+    with open(path, "rb") as f:
+        f.seek(e["off"])
+        for line in f:
+            if not line.endswith(b"\n"):
+                break  # still being written: next time
+            e["off"] += len(line)
+            if b'"type":"user"' not in line and b'"type":"assistant"' not in line:
+                continue
+            if b'"type":"text"' not in line and b'"content":"' not in line:
+                continue
+            try:
+                m = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(m, dict) or m.get("isMeta") or m.get("isSidechain"):
+                continue
+            if m.get("type") not in ("user", "assistant"):
+                continue
+            text = _text_of((m.get("message") or {}).get("content")).strip()
+            if not text or text.startswith(("<", "[Request interrupted", "[Image")):
+                continue
+            e["msgs"].append((m["type"], text))
+    return e["msgs"]
+
+
+def said_loop():
+    """Reads everything once at start, so the first search is quick."""
+    for f, _ in list(_session_files()):
+        try:
+            with _said_lock:
+                _said_in(f)
+        except OSError:
+            pass
+
+
+_FOLD = {"a": "aáàâãäå", "e": "eéèêë", "i": "iíìîï", "o": "oóòôõöø", "u": "uúùûü",
+         "c": "cç", "n": "nñ", "y": "yýÿ"}
+
+
+def _pattern(q):
+    """formulario, Formulário, FORMULÁRIO: one regex for all of them."""
+    q = unicodedata.normalize("NFKD", q)
+    q = "".join(ch for ch in q if not unicodedata.combining(ch)).lower()
+    out = []
+    for ch in " ".join(q.split()):
+        if ch == " ":
+            out.append(r"\s+")
+        elif ch in _FOLD:
+            out.append("[" + _FOLD[ch] + "]")
+        else:
+            out.append(re.escape(ch))
+    return re.compile("".join(out), re.IGNORECASE)
+
+
+def _parts(text, m, before=70, after=150):
+    """[before, the match, after] around it, on one line, cut at words."""
+    a, b = m.start(), m.end()
+    pre, post = text[max(0, a - before) : a], text[b : b + after]
+    if a > before:
+        pre = "…" + (pre.split(None, 1)[1] if " " in pre.strip() else pre).lstrip()
+    if b + after < len(text):
+        post = (post.rsplit(None, 1)[0] if " " in post.strip() else post) + "…"
+    flat = lambda t: re.sub(r"\s+", " ", t)
+    return [flat(pre), flat(text[a:b]), flat(post)]
+
+
+def search(q, project=None, limit=40):
+    """Conversations matching q: the title first, then what was said; the
+    title matches on top, then the newest."""
+    rx = _pattern(q)
+    deck = _on_deck()
+    found = []
+    for f, sid in list(_session_files()):
+        try:
+            i = _read_session(f, sid)
+            if not i or (project and project_of(i["cwd"]) != project):
+                continue
+            with _said_lock:
+                msgs = list(_said_in(f))
+        except OSError:
+            continue
+        title = _title(i)
+        tm = rx.search(title)
+        count, last = 0, None
+        for role, text in msgs:
+            ms = list(rx.finditer(text))
+            if ms:
+                count += len(ms)
+                last = (role, text, ms[-1])
+        if not tm and not count:
+            continue
+        row = _row(i, deck)
+        if tm:
+            a, b = tm.span()
+            row["titleHit"] = [title[:a], title[a:b], title[b:]]
+        if last:
+            role, text, m = last
+            row["hit"] = {"who": "you" if role == "user" else "claude", "parts": _parts(text, m)}
+        row["hits"] = count
+        found.append((1 if tm else 0, i["modified"], row))
+    found.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    return [x[2] for x in found[:limit]], len(found)
+
+
 def resume_session(sid):
     """(status, body): continues a conversation as an agent, or brings up the
     one already on the deck."""
@@ -1294,6 +1417,14 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, {"sessions": sessions(limit=0, project=folder)})
             else:
                 self._json(200, {"sessions": sessions()})
+        elif url.path == "/v1/search":
+            q = ((query.get("q") or [""])[0]).strip()[:200]
+            folder = (query.get("folder") or [None])[0]
+            if len(q) < 2:
+                self._json(200, {"q": q, "sessions": [], "total": 0})
+            else:
+                rows, total = search(q, project=folder)
+                self._json(200, {"q": q, "sessions": rows, "total": total})
         elif url.path.startswith("/v1/chat/"):
             num = lambda k: int(query[k][0]) if (query.get(k) or [""])[0].isdigit() else None
             code, out = chat(url.path.rsplit("/", 1)[1], start=num("from"), before=num("before"))
@@ -1407,6 +1538,7 @@ def main():
     # running, and an ended one stays on the deck to resume until you stop it.
     threading.Thread(target=serve_local, daemon=True).start()
     threading.Thread(target=link_loop, daemon=True).start()
+    threading.Thread(target=said_loop, daemon=True).start()
     if not os.path.exists(os.path.join(DECK, "server-cert.pem")):
         # No paired devices (no tablet): the Mac's panel only needs the
         # local socket.

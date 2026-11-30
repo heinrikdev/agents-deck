@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:agents_deck_ui/agents_deck_ui.dart';
 import 'package:flutter/widgets.dart';
 
@@ -9,6 +11,10 @@ import 'picker_parts.dart';
 /// then one of the Claude conversations that ran there (newest first). It
 /// shows its last prompt and reply; "continue" opens it again as an agent,
 /// in an iTerm tab on the Mac.
+///
+/// Typing in the search looks through every conversation too (in every
+/// folder, or the one open): its title and what was said, with the spot
+/// it was said lit up.
 class SessionsPicker extends StatefulWidget {
   const SessionsPicker({
     super.key,
@@ -46,14 +52,44 @@ class _SessionsPickerState extends State<SessionsPicker> {
   bool _starting = false;
   String? _note;
 
+  /// What was said, searched on the Mac: the words, and what came back.
+  String _searched = '';
+  Future<List<Session>>? _hits;
+  Timer? _debounce;
+
   @override
   void initState() {
     super.initState();
-    _query.addListener(() => setState(() {}));
+    _query.addListener(_typed);
+  }
+
+  void _typed() {
+    setState(() {});
+    final q = _query.text.trim();
+    if (q == _searched) return;
+    _debounce?.cancel();
+    if (q.length < 2) {
+      setState(() {
+        _searched = '';
+        _hits = null;
+      });
+      return;
+    }
+    _debounce = Timer(const Duration(milliseconds: 250), _search);
+  }
+
+  void _search() {
+    if (!mounted) return;
+    final q = _query.text.trim();
+    setState(() {
+      _searched = q;
+      _hits = q.length < 2 ? null : widget.client.search(q, folder: _folder);
+    });
   }
 
   @override
   void dispose() {
+    _debounce?.cancel();
     _query.dispose();
     _focus.dispose();
     super.dispose();
@@ -117,6 +153,8 @@ class _SessionsPickerState extends State<SessionsPicker> {
     setState(() {
       _folder = null;
       _sessions = null;
+      _hits = null;
+      _searched = '';
     });
   }
 
@@ -142,14 +180,14 @@ class _SessionsPickerState extends State<SessionsPicker> {
     final picked = _picked, folder = _folder;
     return AnimatedSwitcher(
       duration: const Duration(milliseconds: 160),
-      child: folder == null
-          ? KeyedSubtree(key: const Key('sessions-folders'), child: _folders())
-          : picked == null
-          ? KeyedSubtree(key: Key('sessions-of-$folder'), child: _list(folder))
-          : KeyedSubtree(
+      child: picked != null
+          ? KeyedSubtree(
               key: Key('session-${picked.id}'),
               child: _detailView(picked),
-            ),
+            )
+          : folder == null
+          ? KeyedSubtree(key: const Key('sessions-folders'), child: _folders())
+          : KeyedSubtree(key: Key('sessions-of-$folder'), child: _list(folder)),
     );
   }
 
@@ -159,7 +197,7 @@ class _SessionsPickerState extends State<SessionsPicker> {
         PickerHeader(
           onBack: widget.onClose,
           title: 'continue a session',
-          subtitle: 'pick the folder it ran in',
+          subtitle: 'pick the folder it ran in, or search what was said',
           pose: CritterPose.read,
         ),
         const SizedBox(height: 18),
@@ -202,6 +240,7 @@ class _SessionsPickerState extends State<SessionsPicker> {
                     }
                     return tb.compareTo(ta);
                   });
+              if (_hits != null) return _withHits(folders: list);
               if (list.isEmpty) {
                 return EmptyNotice(
                   title: 'nothing found',
@@ -283,6 +322,7 @@ class _SessionsPickerState extends State<SessionsPicker> {
                   ),
                 );
               }
+              if (_hits != null) return _withHits();
               final list = _filter(snap.data!);
               if (list.isEmpty) {
                 return EmptyNotice(
@@ -326,6 +366,61 @@ class _SessionsPickerState extends State<SessionsPicker> {
         ),
         if (_note case final n?) PickerNote(n),
       ],
+    );
+  }
+
+  /// The search's answer: the folders whose name matches (on the first
+  /// screen), then the conversations, each with where the words were.
+  Widget _withHits({List<Project> folders = const []}) {
+    return FutureBuilder<List<Session>>(
+      future: _hits,
+      builder: (context, snap) {
+        final hits = snap.data;
+        final rows = <Widget>[
+          for (final p in folders)
+            PickerRow(
+              key: Key('session-folder-${p.name}'),
+              title: p.name,
+              sub: p.sessions == 1 ? '1 session' : '${p.sessions} sessions',
+              label: p.sessions == 0 ? 'empty' : 'history',
+              labelDim: p.sessions == 0,
+              onTap: () => _openFolder(p),
+            ),
+          Padding(
+            padding: EdgeInsets.only(top: folders.isEmpty ? 0 : 14, bottom: 2),
+            child: Text(
+              snap.hasError
+                  ? "COULDN'T SEARCH: ${snap.error}"
+                  : hits == null
+                  ? 'SEARCHING THE CONVERSATIONS…'
+                  : hits.isEmpty
+                  ? 'NOT SAID IN ANY CONVERSATION'
+                  : (hits.length == 1
+                        ? 'IN 1 CONVERSATION'
+                        : 'IN ${hits.length} CONVERSATIONS'),
+              style: DeckHud.rm(
+                14,
+                DeckHud.dim,
+                weight: 600,
+              ).copyWith(letterSpacing: 2.5),
+            ),
+          ),
+          for (final s in hits ?? const <Session>[])
+            _HitRow(
+              key: Key('search-hit-${s.id}'),
+              s: s,
+              showFolder: _folder == null || s.folder != _folder,
+              onTap: () => _open(s),
+            ),
+        ];
+        return ListView.separated(
+          padding: EdgeInsets.zero,
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          itemCount: rows.length,
+          separatorBuilder: (_, _) => const SizedBox(height: 8),
+          itemBuilder: (context, i) => rows[i],
+        );
+      },
     );
   }
 
@@ -411,6 +506,31 @@ class _SessionsPickerState extends State<SessionsPicker> {
               return ListView(
                 padding: EdgeInsets.zero,
                 children: [
+                  if (s.hit case final h?) ...[
+                    Text(
+                      h.who == 'you' ? 'YOU SAID' : 'CLAUDE SAID',
+                      style: label,
+                    ),
+                    const SizedBox(height: 10),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(18),
+                      decoration: const BoxDecoration(
+                        color: DeckHud.panel,
+                        border: Border(
+                          left: BorderSide(color: DeckHud.accent, width: 3),
+                        ),
+                      ),
+                      child: Text.rich(
+                        _lit(h.parts, DeckHud.rm(18, DeckHud.ink)),
+                        style: DeckHud.rm(
+                          18,
+                          DeckHud.ink,
+                        ).copyWith(height: 1.45),
+                      ),
+                    ),
+                    const SizedBox(height: 26),
+                  ],
                   Text('LAST PROMPT', style: label),
                   const SizedBox(height: 10),
                   Text(
@@ -488,6 +608,114 @@ class _SessionsPickerState extends State<SessionsPicker> {
           ],
         ),
       ],
+    );
+  }
+}
+
+/// [before, found, after] with the found words lit up.
+TextSpan _lit(List<String> parts, TextStyle base) => TextSpan(
+  children: [
+    TextSpan(text: parts[0]),
+    TextSpan(
+      text: parts[1],
+      style: base.copyWith(
+        color: DeckHud.bg,
+        backgroundColor: DeckHud.accent,
+        fontWeight: FontWeight.w700,
+      ),
+    ),
+    TextSpan(text: parts[2]),
+  ],
+);
+
+/// A conversation the search found: its title (lit up where it matched),
+/// where and when, and the line it was said in.
+class _HitRow extends StatelessWidget {
+  const _HitRow({
+    super.key,
+    required this.s,
+    required this.showFolder,
+    required this.onTap,
+  });
+
+  final Session s;
+  final bool showFolder;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Pressable(
+      onTap: onTap,
+      builder: (context, pressed) {
+        final ink = pressed ? DeckHud.bg : DeckHud.ink;
+        final dim = pressed ? DeckHud.bg : DeckHud.dim;
+        final titleStyle = DeckHud.rm(20, ink, weight: 600);
+        final textStyle = DeckHud.rm(16, ink).copyWith(height: 1.4);
+        return Container(
+          padding: const EdgeInsets.fromLTRB(20, 12, 16, 14),
+          decoration: BoxDecoration(
+            color: pressed ? DeckHud.ink : DeckHud.panel,
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text.rich(
+                      s.titleHit == null
+                          ? TextSpan(text: s.title)
+                          : _lit(s.titleHit!, titleStyle),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: titleStyle,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Text(
+                    s.agent != null ? 'on the deck' : 'open',
+                    style: DeckHud.mono(
+                      size: 16,
+                      color: pressed
+                          ? DeckHud.bg
+                          : (s.agent != null ? DeckHud.dim : DeckHud.accent),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                [
+                  if (showFolder) s.folder,
+                  if (s.modified case final t?) agoText(t),
+                  if (s.hits > 1) 'said ${s.hits} times',
+                ].join(' · '),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: DeckHud.mono(size: 14, color: dim),
+              ),
+              if (s.hit case final h?) ...[
+                const SizedBox(height: 8),
+                Text.rich(
+                  TextSpan(
+                    children: [
+                      TextSpan(
+                        text: h.who == 'you' ? 'you: ' : 'claude: ',
+                        style: DeckHud.mono(size: 14, color: dim),
+                      ),
+                      _lit(h.parts, textStyle),
+                    ],
+                  ),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: textStyle,
+                ),
+              ],
+            ],
+          ),
+        );
+      },
     );
   }
 }

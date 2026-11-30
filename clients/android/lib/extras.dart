@@ -268,6 +268,17 @@ class ExtrasClient {
     ];
   }
 
+  /// `GET /v1/search?q=`: conversations whose title or what was said has
+  /// [query] (accents and case aside), in every folder or only [folder].
+  Future<List<Session>> search(String query, {String? folder}) async {
+    final j = await _get('/v1/search', {'q': query, 'folder': ?folder});
+    return [
+      if (j is Map && j['sessions'] is List)
+        for (final x in j['sessions'] as List)
+          if (x is Map) Session.fromJson(x.cast<String, dynamic>()),
+    ];
+  }
+
   /// `GET /v1/sessions/<id>`: one, with its last prompt and reply.
   Future<Session> session(String id) async {
     final j = await _get('/v1/sessions/$id');
@@ -366,9 +377,22 @@ class Session {
     this.open = false,
     this.prompt = '',
     this.reply = '',
+    this.titleHit,
+    this.hit,
+    this.hits = 0,
   });
 
   final String id, title, folder, branch, lastPrompt;
+
+  /// From a search: the title cut around the words found ([before, found,
+  /// after]), when they're in it.
+  final List<String>? titleHit;
+
+  /// From a search: where they were said last.
+  final SearchHit? hit;
+
+  /// From a search: how many times they were said.
+  final int hits;
   final DateTime? modified;
 
   /// The agent running it on the deck now, if any.
@@ -395,7 +419,32 @@ class Session {
     open: j['open'] == true,
     prompt: '${j['prompt'] ?? ''}',
     reply: '${j['reply'] ?? ''}',
+    titleHit: _three(j['titleHit']),
+    hit: j['hit'] is Map
+        ? SearchHit.fromJson((j['hit'] as Map).cast<String, dynamic>())
+        : null,
+    hits: j['hits'] is int ? j['hits'] as int : 0,
   );
+}
+
+List<String>? _three(Object? x) =>
+    x is List && x.length == 3 ? [for (final p in x) '$p'] : null;
+
+/// Where a search found its words in a conversation: who said it, and the
+/// text around it ([before, found, after]).
+@immutable
+class SearchHit {
+  const SearchHit({required this.who, required this.parts});
+
+  /// "you" or "claude".
+  final String who;
+  final List<String> parts;
+
+  static SearchHit? fromJson(Map<String, dynamic> j) {
+    final parts = _three(j['parts']);
+    if (parts == null) return null;
+    return SearchHit(who: '${j['who'] ?? ''}', parts: parts);
+  }
 }
 
 /// A folder of ~/projetos on the Mac.

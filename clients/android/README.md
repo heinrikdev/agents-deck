@@ -10,7 +10,9 @@ the left and the Mac's load on the right. One Flutter app for both, drawn with
 - **New agent**: tap a free cell for the folders of `~/projetos` (with search);
   tap one and Claude starts there (`agentctl new`). **Hold** a free cell to
   *continue a session*: a folder's conversations, a detail with the last prompt
-  and reply, and Continue (`agentctl resume`).
+  and reply, and Continue (`agentctl resume`). Its search also looks through
+  every conversation (titles and what was said, accents aside) and lights up
+  where the words were.
 - **Inventory pages**: real pages under the deck, a new empty page once the last
   one fills up, and agents shift over when one leaves (no holes, page by page). Drag a
   tile onto a page's bar (or to a side of the screen and hold) to take it to
