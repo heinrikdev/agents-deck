@@ -17,8 +17,9 @@ import 'tunnel.dart';
 /// The app's private files: on Android MainActivity writes them from intent
 /// extras; on the iPhone they're copied into Documents with
 /// `xcrun devicectl device copy to` (tool/iphone.sh).
+/// (iOS gives the app no HOME: its temp folder is the container's tmp.)
 final filesDir = Platform.isIOS
-    ? '${Platform.environment['HOME']}/Documents'
+    ? '${Directory.systemTemp.parent.path}/Documents'
     : '/data/user/0/dev.raiget.agentsdeck/files';
 
 /// The pairing bundle (`agentctl pair tablet --bundle FILE`), from the
