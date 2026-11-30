@@ -126,9 +126,14 @@ class Usage {
 /// Polls deck-extras every few seconds, with the tablet's own pairing
 /// certificate, over the same route as the deck (USB cable or Wi-Fi).
 class ExtrasClient {
-  ExtrasClient(this.loadConfig);
+  ExtrasClient(this.loadConfig, {int Function()? port})
+    : _port = port ?? (() => ExtrasClient.port);
 
   final (AgentsConfig?, String?) Function() loadConfig;
+
+  /// deck-extras' port on the deck's host for the current route (another
+  /// one through the tunnel's bridge).
+  final int Function() _port;
   final extras = ValueNotifier<Extras?>(null);
 
   static const port = 7342;
@@ -175,7 +180,7 @@ class ExtrasClient {
     final (cfg, why) = loadConfig();
     if (cfg == null) throw StateError(why ?? 'not paired');
     final req = await _clientFor(cfg)
-        .getUrl(cfg.url.replace(port: port, path: '/v1/projects'))
+        .getUrl(cfg.url.replace(port: _port(), path: '/v1/projects'))
         .timeout(const Duration(seconds: 5));
     final res = await req.close().timeout(const Duration(seconds: 5));
     final body = await res.transform(utf8.decoder).join();
@@ -331,7 +336,7 @@ class ExtrasClient {
           path: path,
           queryParameters: query,
         )
-      : cfg.url.replace(port: port, path: path, queryParameters: query);
+      : cfg.url.replace(port: _port(), path: path, queryParameters: query);
 
   HttpClient _clientFor(AgentsConfig cfg) {
     final key = cfg.socketPath ?? '${cfg.cert}${cfg.key}';

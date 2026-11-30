@@ -12,17 +12,26 @@ import 'rename.dart';
 import 'extras.dart';
 import 'new_agent.dart';
 import 'sessions.dart';
+import 'tunnel.dart';
 
-/// The app's private files; MainActivity writes them from intent extras.
-const filesDir = '/data/user/0/dev.raiget.agentsdeck/files';
+/// The app's private files: on Android MainActivity writes them from intent
+/// extras; on the iPhone they're copied into Documents with
+/// `xcrun devicectl device copy to` (tool/iphone.sh).
+final filesDir = Platform.isIOS
+    ? '${Platform.environment['HOME']}/Documents'
+    : '/data/user/0/dev.raiget.agentsdeck/files';
 
 /// The pairing bundle (`agentctl pair tablet --bundle FILE`), from the
 /// `bundle` extra.
-const bundlePath = '$filesDir/agents.json';
+final bundlePath = '$filesDir/agents.json';
 
 /// The Mac's address on the Wi-Fi, from the `host` extra: the Mac's
 /// usb-link.sh sends it whenever the cable is plugged in.
-const hostPath = '$filesDir/host.txt';
+final hostPath = '$filesDir/host.txt';
+
+/// The Mac's Cloudflare Tunnel hostnames, "deck,extras" (the `tunnel`
+/// extra): the way in when neither the cable nor the Wi-Fi reach it.
+final tunnelPath = '$filesDir/tunnel.txt';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -34,12 +43,15 @@ void main() {
   // On the Mac itself (the panel app): agentctl's and deck-extras' unix
   // sockets. On the tablet: the deck over USB or Wi-Fi with its certificate.
   final (AgentsConfig?, String?) Function() load;
+  int Function()? extrasPort;
   if (Platform.isMacOS) {
     load = localAgentsConfig;
   } else {
-    load = (DeckRoute()..start()).load;
+    final route = DeckRoute()..start();
+    load = route.load;
+    extrasPort = () => route.extrasPort;
   }
-  final extras = ExtrasClient(load)..start();
+  final extras = ExtrasClient(load, port: extrasPort)..start();
   final source = TabletAgentsClient(loadConfig: load, extras: extras);
   DeckCompactor(source).start();
   if (Platform.isAndroid) DoneAlert(source).start();
@@ -171,48 +183,76 @@ class DeckCompactor {
 /// Which way to reach the deck: through the USB cable when the Mac forwards
 /// it (`adb reverse tcp:7341 tcp:7341` makes it 127.0.0.1 here, no network
 /// needed), else the Mac's Wi-Fi address the cable last told us, else the
-/// bundle's own URL. The listener's certificate is pinned by fingerprint, so
-/// any of these reaches only this Mac's deck.
+/// Mac's Cloudflare Tunnel (see TunnelBridge), else the bundle's own URL.
+/// The listener's certificate is pinned by fingerprint, so any of these
+/// reaches only this Mac's deck.
 class DeckRoute {
   bool _usb = false;
+
+  /// The Wi-Fi address answered on the last probe (null: not probed yet).
+  bool? _lan;
   int _port = 7341;
+  TunnelBridge? _tunnel;
 
   void start() {
     unawaited(_probe());
     Timer.periodic(const Duration(seconds: 3), (_) => _probe());
   }
 
-  Future<void> _probe() async {
+  static Future<bool> _reaches(Object host, int port, int ms) async {
     try {
       final s = await Socket.connect(
-        InternetAddress.loopbackIPv4,
-        _port,
-        timeout: const Duration(milliseconds: 600),
+        host,
+        port,
+        timeout: Duration(milliseconds: ms),
       );
       s.destroy();
-      _usb = true;
+      return true;
     } catch (_) {
-      _usb = false;
+      return false;
     }
   }
 
+  String? _host() {
+    try {
+      final h = File(hostPath).readAsStringSync().trim();
+      if (h.isNotEmpty) return h;
+    } catch (_) {}
+    return null;
+  }
+
+  Future<void> _probe() async {
+    _usb = await _reaches(InternetAddress.loopbackIPv4, _port, 600);
+    if (_usb) return;
+    final h = _host();
+    _lan = h != null && await _reaches(h, _port, 1200);
+    if (_lan!) return;
+    _tunnel ??= TunnelBridge.fromFile(tunnelPath);
+    await _tunnel?.start();
+  }
+
+  bool get _viaTunnel => !_usb && _lan == false && (_tunnel?.ready ?? false);
+
+  /// deck-extras' port for the route [load] gave.
+  int get extrasPort => _viaTunnel ? _tunnel!.extrasPort! : ExtrasClient.port;
+
   (AgentsConfig?, String?) load() {
-    final (cfg, why) = AgentsConfig.load(paths: const [bundlePath]);
+    final (cfg, why) = AgentsConfig.load(paths: [bundlePath]);
     if (cfg == null) return (null, why);
-    if (cfg.url.hasPort) _port = cfg.url.port;
-    String? host;
+    if (cfg.url.hasPort && !_viaTunnel) _port = cfg.url.port;
+    final Uri url;
     if (_usb) {
-      host = '127.0.0.1';
+      url = cfg.url.replace(host: '127.0.0.1');
+    } else if (_viaTunnel) {
+      url = cfg.url.replace(host: '127.0.0.1', port: _tunnel!.deckPort);
+    } else if (_host() case final h?) {
+      url = cfg.url.replace(host: h);
     } else {
-      try {
-        final h = File(hostPath).readAsStringSync().trim();
-        if (h.isNotEmpty) host = h;
-      } catch (_) {}
+      return (cfg, null);
     }
-    if (host == null) return (cfg, null);
     return (
       AgentsConfig(
-        url: cfg.url.replace(host: host),
+        url: url,
         name: cfg.name,
         ca: cfg.ca,
         cert: cfg.cert,

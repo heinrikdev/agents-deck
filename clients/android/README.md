@@ -38,6 +38,33 @@ the left and the Mac's load on the right. One Flutter app for both, drawn with
 | `tool/usb-link.sh` | keeps the tablet linked over USB (`adb reverse`), tells it the Mac's Wi-Fi address, keeps it landscape |
 | `tool/side-by-side.py` | `claude lado`: an iTerm window with the deck's agents in columns |
 | `tool/panel_icon.js` | the Agents Panel icon |
+| `lib/tunnel.dart` | away from home: the deck through a Cloudflare Tunnel on the Mac |
+| `tool/iphone.sh` | the app on an iPhone: install, and copy in the pairing, the Mac's address and the tunnel (what adb does for the tablet) |
+
+## From anywhere (Cloudflare Tunnel)
+
+USB first, then the Mac's Wi-Fi address, then the tunnel. A `cloudflared`
+on the Mac (LaunchAgent `dev.raiget.agentsdeck-tunnel`, its token in
+`~/.config/cloudflare/`) carries two hostnames as raw TCP (`tcp://` ingress)
+to `:7341` (agentctl) and `:7342` (deck-extras). The app speaks the
+`cloudflared access tcp` protocol itself (the bytes in WebSocket frames) through
+a port on 127.0.0.1, and runs its usual TLS through it: the pairing
+certificate and the Mac's pinned fingerprint end to end. Cloudflare only
+relays encrypted bytes, and only paired devices get in.
+
+The hostnames go in `tunnel.txt` (`deck-host,extras-host`): the `tunnel`
+extra on the tablet (`am start … --es tunnel a,b`), `tool/iphone.sh tunnel
+a,b` on the iPhone.
+
+## iPhone
+
+```sh
+tool/iphone.sh install                       # build, sign (Xcode's team), install
+agentctl pair iphone --bundle /tmp/iphone.json
+tool/iphone.sh bundle /tmp/iphone.json       # copies it in, deletes the file
+tool/iphone.sh host 192.168.0.104            # the Mac on the Wi-Fi (optional)
+tool/iphone.sh tunnel deck.example.dev,deck-extras.example.dev
+```
 
 ## Build
 

@@ -31,6 +31,8 @@ import java.io.File
 /// (`adb shell am start -n dev.raiget.agentsdeck/.MainActivity --es <k> <v>`):
 ///  - bundle <base64 of agents.json>: the pairing, saved to files/agents.json
 ///  - host <ip>: the Mac's Wi-Fi address (sent by usb-link.sh)
+///  - tunnel <deck-host>,<extras-host>: the Mac's Cloudflare Tunnel, the
+///    way in away from home
 ///  - kiosk off | on: leave kiosk mode (to use the tablet's settings) or
 ///    go back to it
 ///  - owner clear: give up device owner (before uninstalling the app)
@@ -119,6 +121,12 @@ class MainActivity : FlutterActivity() {
             intent.removeExtra("host")
             if (Regex("^[A-Za-z0-9.:-]{1,253}$").matches(h)) {
                 File(filesDir, "host.txt").writeText(h)
+            }
+        }
+        intent.getStringExtra("tunnel")?.let { t ->
+            intent.removeExtra("tunnel")
+            if (Regex("^[A-Za-z0-9.-]{1,253},[A-Za-z0-9.-]{1,253}$").matches(t)) {
+                File(filesDir, "tunnel.txt").writeText(t)
             }
         }
         intent.getStringExtra("kiosk")?.let { k ->
