@@ -1168,7 +1168,79 @@ def _transcript_of(aid):
                     if found:
                         return max(found, key=os.path.getmtime)
             return None
+    # A session the deck only watches (started by hand in a terminal): not
+    # in agents.json; agentctl knows its session id.
+    sid = _session_id(aid)
+    if sid:
+        for base in CLAUDE_PROJECTS:
+            found = glob.glob(os.path.join(base, "*", sid + ".jsonl"))
+            if found:
+                return max(found, key=os.path.getmtime)
     return None
+
+
+def _session_id(aid):
+    try:
+        _, rows = local("GET", "/local/agents")
+    except OSError:
+        return None
+    for r in rows or []:
+        if (r.get("agent") or {}).get("id") == aid:
+            sid = r.get("sessionId")
+            if isinstance(sid, str) and re.fullmatch(r"[0-9a-f-]{36}", sid):
+                return sid
+    return None
+
+
+def _session_tty(sid):
+    """The terminal a hand-started Claude session runs in: Claude Code keeps
+    sessions/<pid>.json (with the session id) beside projects/."""
+    for base in CLAUDE_PROJECTS:
+        for f in glob.glob(os.path.join(os.path.dirname(base), "sessions", "*.json")):
+            try:
+                with open(f) as fh:
+                    j = json.load(fh)
+            except (OSError, ValueError):
+                continue
+            if j.get("sessionId") != sid or not isinstance(j.get("pid"), int):
+                continue
+            try:
+                tty = subprocess.run(["ps", "-o", "tty=", "-p", str(j["pid"])],
+                                     capture_output=True, text=True, timeout=5).stdout.strip()
+            except (OSError, subprocess.TimeoutExpired):
+                continue
+            if re.fullmatch(r"ttys\d+", tty):
+                return "/dev/" + tty
+    return None
+
+
+def _type_in_iterm(tty, text):
+    """Types a message into the iTerm tab on `tty` (a bracketed paste, then
+    Enter): how the chat reaches a session started by hand in a terminal,
+    which agentctl can only watch."""
+    esc = lambda v: v.replace("\\", "\\\\").replace('"', '\\"')
+    script = f"""
+tell application "iTerm2"
+  repeat with w in windows
+    repeat with t in tabs of w
+      repeat with x in sessions of t
+        if tty of x is "{tty}" then
+          tell x to write text ((ASCII character 27) & "[200~" & "{esc(text)}" & (ASCII character 27) & "[201~") newline no
+          delay 0.3
+          tell x to write text ""
+          return "ok"
+        end if
+      end repeat
+    end repeat
+  end repeat
+  return "none"
+end tell
+"""
+    try:
+        r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return r.stdout.strip() == "ok"
 
 
 def link_loop():
@@ -1290,6 +1362,14 @@ def send_prompt(aid, text):
         a = _agent(aid)
         if a is None:
             return 404, {"error": "no such agent on the deck"}
+        if a.get("external") and a.get("tool") == "claude":
+            # Started by hand in iTerm: typed into its tab (Claude queues a
+            # message typed while it works).
+            sid = _session_id(aid)
+            tty = _session_tty(sid) if sid else None
+            if tty and _type_in_iterm(tty, text):
+                return 200, {"id": aid, "mode": "now"}
+            return 502, {"error": "couldn't find its iTerm tab"}
         mode = "queue" if a.get("status") in ("running", "starting", "waiting") else "now"
         code, out = local("POST", f"/v1/agents/{aid}/prompt", {"text": text, "mode": mode})
     except OSError as e:

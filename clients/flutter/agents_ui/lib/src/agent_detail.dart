@@ -1471,7 +1471,9 @@ class _AgentDetailState extends State<AgentDetail> {
         in widget.source.snapshot.value.state?.agents ?? const <Agent>[]) {
       if (x.id == widget.agentId) a = x;
     }
-    if (a == null || a.external) return const [];
+    // Agents of other apps keep their own; a Claude session started by hand
+    // in iTerm chats too (deck-extras types into its tab).
+    if (a == null || (a.external && !a.watched)) return const [];
     final agent = a;
     return [
       CardChatButton(
