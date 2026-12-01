@@ -1220,6 +1220,17 @@ extension _PetsPage on _AgentDetailState {
               Expanded(
                 child: _terminalButton(a, 'focus terminal', square: true),
               ),
+              // Asking in a terminal nobody has (a stray session): it can
+              // go from here too.
+              const SizedBox(width: 14),
+              SizedBox(
+                width: 200,
+                child: _removeButton(
+                  a,
+                  _flashColors('dismiss', onAccent: false),
+                  square: true,
+                ),
+              ),
             ],
           ),
         ],
