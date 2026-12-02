@@ -8,7 +8,8 @@ import 'picker_parts.dart';
 
 /// "new agent": the folders of ~/projetos on the Mac, with a search box; the
 /// one you tap gets a Claude agent (agentctl new), in [slot] when it came
-/// from a free cell.
+/// from a free cell. The "+" up right makes a new folder there and starts
+/// Claude in it (a new project).
 class NewAgentPicker extends StatefulWidget {
   const NewAgentPicker({
     super.key,
@@ -42,6 +43,47 @@ class _NewAgentPickerState extends State<NewAgentPicker> {
   /// The folder tapped, while it asks "new or continue".
   Project? _asking;
 
+  /// "+": naming a new folder.
+  bool _creating = false;
+  final _name = TextEditingController();
+  final _nameFocus = FocusNode();
+
+  static final _validName = RegExp(r'^[A-Za-z0-9][A-Za-z0-9._ -]{0,63}$');
+
+  void _create([String name = '']) {
+    _focus.unfocus();
+    _name.text = name.trim();
+    setState(() {
+      _creating = true;
+      _asking = null;
+      _note = null;
+    });
+    _nameFocus.requestFocus();
+  }
+
+  Future<void> _startNew() async {
+    final name = _name.text.trim();
+    if (_starting != null || !_validName.hasMatch(name)) return;
+    _nameFocus.unfocus();
+    setState(() {
+      _starting = name;
+      _note = null;
+    });
+    final (id, err) = await widget.client.startAgent(name, create: true);
+    if (!mounted) return;
+    if (id == null) {
+      setState(() {
+        _starting = null;
+        _note = err ?? 'failed';
+      });
+      return;
+    }
+    if (widget.slot case final slot? when id.isNotEmpty) {
+      unawaited(moveWhenSeen(widget.source, id, slot));
+    }
+    widget.onClose();
+  }
+
   void _tap(Project p) {
     if (widget.onContinue != null && p.sessions > 0) {
       _focus.unfocus();
@@ -55,12 +97,15 @@ class _NewAgentPickerState extends State<NewAgentPicker> {
   void initState() {
     super.initState();
     _query.addListener(() => setState(() {}));
+    _name.addListener(() => setState(() {}));
   }
 
   @override
   void dispose() {
     _query.dispose();
     _focus.dispose();
+    _name.dispose();
+    _nameFocus.dispose();
     super.dispose();
   }
 
@@ -98,79 +143,151 @@ class _NewAgentPickerState extends State<NewAgentPicker> {
       key: const Key('new-agent'),
       children: [
         PickerHeader(
-          onBack: widget.onClose,
-          title: 'new agent',
-          subtitle: 'claude in a folder of ~/projetos',
+          onBack: _creating
+              ? () => setState(() {
+                  _creating = false;
+                  _note = null;
+                })
+              : widget.onClose,
+          title: _creating ? 'new project' : 'new agent',
+          subtitle: _creating
+              ? 'a new folder in ~/projetos, claude in it'
+              : 'claude in a folder of ~/projetos',
+          action: _creating
+              ? null
+              : _PlusButton(onTap: _starting != null ? null : _create),
         ),
         const SizedBox(height: 18),
-        PickerSearch(
-          controller: _query,
-          focus: _focus,
-          onSubmitted: () async {
-            final list = _filter(await _projects);
-            if (list.length == 1 && _starting == null) _tap(list.first);
-          },
-        ),
-        const SizedBox(height: 14),
-        if (_asking case final p?)
-          Expanded(child: _ask(p))
-        else
-          Expanded(
-            child: FutureBuilder<List<Project>>(
-              future: _projects,
-              builder: (context, snap) {
-                if (snap.hasError) {
-                  return EmptyNotice(
-                    pose: CritterPose.error,
-                    title: "couldn't reach the mac",
-                    lines: ['tap to try again', '${snap.error}'],
-                    onTap: () =>
-                        setState(() => _projects = widget.client.projects()),
-                  );
-                }
-                if (!snap.hasData) {
-                  return const EmptyNotice(
-                    pose: CritterPose.think,
-                    title: 'looking…',
-                  );
-                }
-                if (snap.data!.isEmpty) {
-                  return const EmptyNotice(
-                    title: 'no folders',
-                    lines: ['nothing in ~/projetos yet'],
-                  );
-                }
-                final list = _filter(snap.data!);
-                if (list.isEmpty) {
-                  return EmptyNotice(
-                    title: 'nothing found',
-                    lines: ['no folder matches "${_query.text.trim()}"'],
-                  );
-                }
-                return ListView.separated(
-                  padding: EdgeInsets.zero,
-                  keyboardDismissBehavior:
-                      ScrollViewKeyboardDismissBehavior.onDrag,
-                  itemCount: list.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 8),
-                  itemBuilder: (context, i) {
-                    final p = list[i];
-                    return PickerRow(
-                      key: Key('project-${p.name}'),
-                      title: p.name,
-                      sub: [
-                        if (p.git) 'git',
-                        if (p.changed case final t?) agoText(t),
-                      ].join(' · '),
-                      label: _starting == p.name ? 'starting…' : 'start',
-                      onTap: _starting != null ? null : () => _tap(p),
+        if (_creating) ...[
+          PickerSearch(
+            key: const Key('new-folder-name'),
+            controller: _name,
+            focus: _nameFocus,
+            hint: 'folder name',
+            icon: '+',
+            onSubmitted: _startNew,
+          ),
+          Expanded(child: _newFolder()),
+        ] else ...[
+          PickerSearch(
+            controller: _query,
+            focus: _focus,
+            onSubmitted: () async {
+              final list = _filter(await _projects);
+              if (list.length == 1 && _starting == null) _tap(list.first);
+            },
+          ),
+          const SizedBox(height: 14),
+          if (_asking case final p?)
+            Expanded(child: _ask(p))
+          else
+            Expanded(
+              child: FutureBuilder<List<Project>>(
+                future: _projects,
+                builder: (context, snap) {
+                  if (snap.hasError) {
+                    return EmptyNotice(
+                      pose: CritterPose.error,
+                      title: "couldn't reach the mac",
+                      lines: ['tap to try again', '${snap.error}'],
+                      onTap: () =>
+                          setState(() => _projects = widget.client.projects()),
                     );
-                  },
-                );
-              },
+                  }
+                  if (!snap.hasData) {
+                    return const EmptyNotice(
+                      pose: CritterPose.think,
+                      title: 'looking…',
+                    );
+                  }
+                  if (snap.data!.isEmpty) {
+                    return const EmptyNotice(
+                      title: 'no folders',
+                      lines: ['nothing in ~/projetos yet'],
+                    );
+                  }
+                  final list = _filter(snap.data!);
+                  if (list.isEmpty) {
+                    final q = _query.text.trim();
+                    return EmptyNotice(
+                      title: 'nothing found',
+                      lines: [
+                        'no folder matches "$q"',
+                        if (_validName.hasMatch(q)) 'tap to make ~/projetos/$q',
+                      ],
+                      onTap: _validName.hasMatch(q) ? () => _create(q) : null,
+                    );
+                  }
+                  return ListView.separated(
+                    padding: EdgeInsets.zero,
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
+                    itemCount: list.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 8),
+                    itemBuilder: (context, i) {
+                      final p = list[i];
+                      return PickerRow(
+                        key: Key('project-${p.name}'),
+                        title: p.name,
+                        sub: [
+                          if (p.git) 'git',
+                          if (p.changed case final t?) agoText(t),
+                        ].join(' · '),
+                        label: _starting == p.name ? 'starting…' : 'start',
+                        onTap: _starting != null ? null : () => _tap(p),
+                      );
+                    },
+                  );
+                },
+              ),
+            ),
+        ],
+        if (_note case final n?) PickerNote(n),
+      ],
+    );
+  }
+
+  /// "+": the folder's path as it'll be, and the button that makes it.
+  Widget _newFolder() {
+    final name = _name.text.trim();
+    final ok = _validName.hasMatch(name);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 40),
+        Text(
+          ok ? name : 'name it',
+          textAlign: TextAlign.center,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: DeckHud.serif(52, ok ? DeckHud.ink : DeckHud.dim),
+        ),
+        const SizedBox(height: 10),
+        Text(
+          name.isEmpty || ok
+              ? '~/projetos/${ok ? name : '…'}'
+              : 'letters, digits, . _ - and spaces',
+          textAlign: TextAlign.center,
+          style: DeckHud.mono(
+            size: 16,
+            color: name.isEmpty || ok ? DeckHud.dim : DeckHud.accent,
+          ),
+        ),
+        const Spacer(),
+        Center(
+          child: SizedBox(
+            width: 360,
+            child: Opacity(
+              opacity: ok ? 1 : 0.4,
+              child: ChamferButton(
+                key: const Key('create-folder'),
+                label: _starting != null ? 'starting…' : '+ Create and start',
+                onTap: _startNew,
+              ),
             ),
           ),
-        if (_note case final n?) PickerNote(n),
+        ),
+        const Spacer(flex: 2),
       ],
     );
   }
@@ -251,6 +368,64 @@ class _NewAgentPickerState extends State<NewAgentPicker> {
       ],
     );
   }
+}
+
+/// "+" at the right of new agent's title: a new folder.
+class _PlusButton extends StatelessWidget {
+  const _PlusButton({required this.onTap});
+
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: 'new folder',
+      child: Pressable(
+        key: const Key('new-folder'),
+        onTap: onTap,
+        builder: (context, pressed) => Container(
+          width: 52,
+          height: 52,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: pressed ? DeckHud.ink : null,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: pressed ? DeckHud.ink : DeckHud.dim,
+              width: 2,
+            ),
+          ),
+          child: CustomPaint(
+            size: const Size(18, 18),
+            painter: _PlusPainter(pressed ? DeckHud.bg : DeckHud.ink),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A square-capped "+", like the back button's "<".
+class _PlusPainter extends CustomPainter {
+  _PlusPainter(this.color);
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 3
+      ..strokeCap = StrokeCap.square;
+    final c = size.center(Offset.zero);
+    canvas
+      ..drawLine(Offset(c.dx, 2), Offset(c.dx, size.height - 2), paint)
+      ..drawLine(Offset(2, c.dy), Offset(size.width - 2, c.dy), paint);
+  }
+
+  @override
+  bool shouldRepaint(_PlusPainter old) => old.color != color;
 }
 
 /// The page the tablet's screens sit on, over the deck.

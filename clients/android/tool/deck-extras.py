@@ -16,7 +16,7 @@ the same trust as agentctl's device listener on :7341.
 GET /v1/projects lists the folders in ~/projetos (most recently changed
 first); POST /v1/new {"name": "<folder>"} starts a Claude agent in one of them
 (agentctl new <folder> -d) and answers {"id": "..."}. Only a direct child of
-~/projetos, never a path.
+~/projetos, never a path; {"create": true} makes a new folder first.
 
 GET /v1/sessions lists Claude's conversations on this Mac (newest first),
 GET /v1/sessions/<id> one with its last prompt and reply,
@@ -547,11 +547,27 @@ def _drop_ghost(agent, since):
                 return
 
 
-def start_agent(name):
-    """(status, body): starts Claude in ~/projetos/<name>."""
+NEW_FOLDER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._ -]{0,63}$")
+
+
+def start_agent(name, create=False):
+    """(status, body): starts Claude in ~/projetos/<name>; with create, makes
+    that folder first (a new project; it must not exist yet)."""
     if not isinstance(name, str) or not name or "/" in name or name.startswith("."):
         return 400, {"error": "pick a folder of ~/projetos"}
     path = os.path.join(PROJECTS, name)
+    if create:
+        name = name.strip()
+        if not NEW_FOLDER.match(name):
+            return 400, {"error": "letters, digits, . _ - and spaces"}
+        path = os.path.join(PROJECTS, name)
+        try:
+            os.mkdir(path)
+        except FileExistsError:
+            return 409, {"error": f"{name} already exists in ~/projetos"}
+        except OSError as e:
+            return 500, {"error": str(e)}
+        log(f"made the folder {name} in ~/projetos")
     if not os.path.isdir(path) or os.path.islink(path):
         return 404, {"error": f"no folder {name} in ~/projetos"}
     try:
@@ -1579,7 +1595,7 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(body, dict):
             body = {}
         if self.path == "/v1/new":
-            code, out = start_agent(body.get("name"))
+            code, out = start_agent(body.get("name"), create=body.get("create") is True)
         elif self.path == "/v1/stop":
             code, out = stop_agent(body.get("id"))
         elif self.path == "/v1/focus":

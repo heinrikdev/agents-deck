@@ -13,11 +13,15 @@ class PickerHeader extends StatelessWidget {
     required this.title,
     required this.subtitle,
     this.pose = CritterPose.wait,
+    this.action,
   });
 
   final VoidCallback onBack;
   final String title, subtitle;
   final CritterPose pose;
+
+  /// At the right end of the title row (new agent's "+").
+  final Widget? action;
 
   @override
   Widget build(BuildContext context) {
@@ -50,6 +54,7 @@ class PickerHeader extends StatelessWidget {
                 style: DeckHud.rm(30, DeckHud.ink, weight: 700, spacing: -0.3),
               ),
             ),
+            ?action,
           ],
         ),
         const SizedBox(height: 8),
@@ -67,11 +72,16 @@ class PickerSearch extends StatefulWidget {
     required this.controller,
     required this.focus,
     this.onSubmitted,
+    this.hint = 'search',
+    this.icon = '⌕',
   });
 
   final TextEditingController controller;
   final FocusNode focus;
   final VoidCallback? onSubmitted;
+
+  /// What it says while empty, and the mark before it.
+  final String hint, icon;
 
   @override
   State<PickerSearch> createState() => _PickerSearchState();
@@ -112,7 +122,7 @@ class _PickerSearchState extends State<PickerSearch> {
           ),
           child: Row(
             children: [
-              Text('⌕', style: DeckHud.rm(20, DeckHud.dim)),
+              Text(widget.icon, style: DeckHud.rm(20, DeckHud.dim)),
               const SizedBox(width: 12),
               Expanded(
                 child: Stack(
@@ -120,7 +130,7 @@ class _PickerSearchState extends State<PickerSearch> {
                     if (q.text.isEmpty)
                       IgnorePointer(
                         child: Text(
-                          'search',
+                          widget.hint,
                           style: DeckHud.rm(20, DeckHud.dim),
                         ),
                       ),
@@ -135,7 +145,9 @@ class _PickerSearchState extends State<PickerSearch> {
                         backgroundCursorColor: DeckHud.dim,
                         autocorrect: false,
                         enableSuggestions: false,
-                        textInputAction: TextInputAction.search,
+                        textInputAction: widget.hint == 'search'
+                            ? TextInputAction.search
+                            : TextInputAction.go,
                         onTapOutside: (_) => focus.unfocus(),
                         onSubmitted: (_) => widget.onSubmitted?.call(),
                       ),

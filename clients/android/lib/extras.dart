@@ -210,8 +210,11 @@ class ExtrasClient {
 
   /// `POST /v1/new {"name"}`: starts Claude in `~/projetos/<name>`; the new
   /// agent's id, or why it didn't start.
-  Future<(String? id, String? error)> startAgent(String name) =>
-      _post('/v1/new', {'name': name});
+  /// With [create], makes the folder first (a new project).
+  Future<(String? id, String? error)> startAgent(
+    String name, {
+    bool create = false,
+  }) => _post('/v1/new', {'name': name, if (create) 'create': true});
 
   /// `GET <path>` on deck-extras, decoded.
   Future<Object?> _get(String path, [Map<String, String>? query]) async {
