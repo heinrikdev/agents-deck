@@ -8,7 +8,8 @@ the left and the Mac's load on the right. One Flutter app for both, drawn with
 ## What it adds to the deck
 
 - **New agent**: tap a free cell for the folders of `~/projetos` (with search);
-  tap one and Claude starts there (`agentctl new`). **Hold** a free cell to
+  tap one and Claude starts there (`agentctl new`); **+** up right makes a new
+  folder there first (a new project). **Hold** a free cell to
   *continue a session*: a folder's conversations, a detail with the last prompt
   and reply, and Continue (`agentctl resume`). Its search also looks through
   every conversation (titles and what was said, accents aside) and lights up
