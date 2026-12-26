@@ -46,9 +46,9 @@ type Config struct {
 	// Cmux: mirror Claude agents running in cmux onto the board (default on;
 	// cmux's socket access must be Automation).
 	Cmux *bool `json:"cmux"`
-	// CodexWindowHours: threads updated within this many hours are shown (default 6).
+	// CodexWindowHours: threads updated within this many hours are shown (default 720).
 	CodexWindowHours float64 `json:"codexWindowHours"`
-	// ExitedTTLSeconds: how long exited agents stay visible (0 = 10 min, <0 = forever).
+	// ExitedTTLSeconds: how long exited agents stay visible (<=0 = keep until dismissed).
 	ExitedTTLSeconds int `json:"exitedTTLSeconds"`
 }
 
@@ -279,14 +279,10 @@ func setSubagents(e *store.Entry, since time.Time) bool {
 }
 
 // exitedTTL is how long an exited agent stays on the board, resumable, before
-// it moves to the history (config exitedTTLSeconds; default 10 min, negative =
-// keep until dismissed).
+// it moves to the history (config exitedTTLSeconds; default: keep until dismissed).
 func (d *Daemon) exitedTTL() time.Duration {
-	switch {
-	case d.Cfg.ExitedTTLSeconds < 0:
+	if d.Cfg.ExitedTTLSeconds <= 0 {
 		return 0
-	case d.Cfg.ExitedTTLSeconds == 0:
-		return 10 * time.Minute
 	}
 	return time.Duration(d.Cfg.ExitedTTLSeconds) * time.Second
 }

@@ -94,7 +94,7 @@ func TestToolsCodexFromItsDataFolder(t *testing.T) {
 	if !r.Found || r.State != "found" || r.Detail != "~/.codex" {
 		t.Fatalf("%+v", r)
 	}
-	if !strings.Contains(r.Note, "last 6 hours") {
+	if !strings.Contains(r.Note, "last 720 hours") {
 		t.Errorf("note: %q", r.Note)
 	}
 	// With its sessions on the deck it is connected, and the note goes.

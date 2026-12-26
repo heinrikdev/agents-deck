@@ -35,7 +35,7 @@ func (d *Daemon) codexWindow() time.Duration {
 	if d.Cfg.CodexWindowHours > 0 {
 		return time.Duration(d.Cfg.CodexWindowHours * float64(time.Hour))
 	}
-	return 6 * time.Hour
+	return 30 * 24 * time.Hour
 }
 
 // WatchCodex polls Codex's state every few seconds. Until Codex has made its
@@ -54,11 +54,15 @@ func (d *Daemon) WatchCodex() {
 	logged := false
 	for {
 		threads, err := codex.RecentThreads(d.codexWindow())
-		if err != nil && !logged {
-			log.Printf("codex: %v", err)
-			logged = true
+		if err != nil {
+			if !logged {
+				log.Printf("codex: %v", err)
+				logged = true
+			}
+		} else {
+			logged = false
+			d.syncCodex(threads)
 		}
-		d.syncCodex(threads)
 		time.Sleep(2 * time.Second)
 	}
 }

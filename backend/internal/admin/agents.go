@@ -290,7 +290,7 @@ func (a *Admin) agents(w http.ResponseWriter, r *http.Request) {
 }
 
 func toolRows(p probe, cfg map[string]any, count map[string]int, demo bool) []Tool {
-	window := 6.0
+	window := 720.0
 	if v, ok := cfg["codexWindowHours"].(float64); ok && v > 0 {
 		window = v
 	}

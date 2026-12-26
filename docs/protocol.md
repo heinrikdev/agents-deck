@@ -220,7 +220,7 @@ Status meanings (what the tiles show):
 | `waiting` | blocked on the user (`waiting` set) | **full accent tile**, "?" |
 | `idle` | turn finished, waiting for a new prompt | dim critter asleep |
 | `error` | API error or crashed | accent outline, X eyes, "!" |
-| `exited` | process gone; stays 10 min (resumable), then moves to the CLI history (`agentctl resume`) | dim, hollow |
+| `exited` | process gone; stays on the board until dismissed (resumable). Set `exitedTTLSeconds` to a positive number to move it to CLI history after that many seconds (`agentctl resume`) | dim, hollow |
 
 ### Usage limits
 

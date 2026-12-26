@@ -49,7 +49,7 @@ Tap a tile for its card (in the browser, the agent's own page, with a box to sen
 
 ## Codex sessions
 
-Threads from the Codex app (and Codex CLI) active in the last 6 hours appear on the board automatically, drawn as an onigiri, with no wrapper and no login. agents deck reads Codex's local files read-only: names, folder, branch and model from `~/.codex/state_*.sqlite` (opened with `sqlite3 -readonly`), live status from the end of each thread's `rollout-*.jsonl`.
+Threads from the Codex app (and Codex CLI) active in the last 30 days appear on the board automatically, drawn as an onigiri, with no wrapper and no login. agents deck reads Codex's local files read-only: names, folder, branch and model from `~/.codex/state_*.sqlite` (opened with `sqlite3 -readonly`), live status from the end of each thread's `rollout-*.jsonl`.
 
 | | Claude Code agents | Codex threads |
 |---|---|---|
@@ -61,7 +61,7 @@ Threads from the Codex app (and Codex CLI) active in the last 6 hours appear on 
 | interrupt / stop | yes | no |
 | remove from the board | **stop** | **hide**, until the thread is active again |
 
-`config.json`: `"codex": false` turns it off; `"codexWindowHours": 12` widens the window.
+`config.json`: `"codex": false` turns it off; `"codexWindowHours": 12` changes the window. The 32 most recent unarchived threads are eligible.
 
 ## Agents in other harnesses
 
