@@ -71,9 +71,15 @@ func (d *Daemon) syncCodex(threads []codex.Thread) {
 	d.codex.mu.Lock()
 	hidden := d.codex.hidden
 	d.codex.mu.Unlock()
+	owned := make(map[string]bool)
+	for _, e := range d.Store.Entries() {
+		if e.A.Tool == "codex" && !e.External && e.SessionID != "" {
+			owned[e.SessionID] = true
+		}
+	}
 	want := map[string]codex.Thread{}
 	for _, t := range threads {
-		if t.RolloutPath == "" || hidden[t.ID] >= t.UpdatedAtMs && hidden[t.ID] != 0 {
+		if owned[t.ID] || t.RolloutPath == "" || hidden[t.ID] >= t.UpdatedAtMs && hidden[t.ID] != 0 {
 			continue
 		}
 		want[codex.AgentID(t.ID)] = t

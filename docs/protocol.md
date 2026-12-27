@@ -25,7 +25,17 @@ loopback dashboard, never on the network.
 The loopback listener rejects any `Host` other than `127.0.0.1:7340`/`localhost:7340` and any
 mutating request whose `Origin` is not that host.
 
+On the Unix socket, `POST /local/agents` accepts `"codexBypass": true` with
+`"tool": "codex"` to start Codex with approvals and sandboxing disabled.
+`POST /local/agents/{id}/replace` takes `"previous"` (the previous agent ID)
+and `"title"`. The panel uses it after starting the new tool to retire the
+previous agent and keep its title and pet on the new one.
+
 ## Endpoints
+
+The Windows Agents Panel reads `GET /v1/state` through a bundled Go helper.
+The helper connects to the same private Unix socket as `agentctl` and returns
+the response and Windows machine metrics to the panel over its stdout pipe.
 
 | method | path | body | result |
 |---|---|---|---|

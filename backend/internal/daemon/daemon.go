@@ -93,6 +93,13 @@ func New(st *store.Store, cfg Config, agentctl string) (*Daemon, error) {
 
 // Run reconciles tmux, transcripts and the front iTerm tab once a second.
 func (d *Daemon) Run() {
+	go d.watchCodexPanes()
+	go func() {
+		for {
+			d.recoverCodexHandoffs()
+			time.Sleep(time.Minute)
+		}
+	}()
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	n := 0
@@ -169,7 +176,7 @@ func (d *Daemon) tick(n int) {
 			e.A.Subagents = nil
 			changed = true
 		}
-		if r := e.A.Status == model.Exited && e.A.Tool == "claude" && e.SessionID != "" && !e.Sim; r != e.A.Resumable {
+		if r := e.A.Status == model.Exited && canResume(*e); r != e.A.Resumable {
 			e.A.Resumable = r
 			changed = true
 		}
@@ -410,7 +417,12 @@ func (d *Daemon) Create(o server.CreateOpts) (string, error) {
 		}
 		e.Account = acc.Name
 		inner = nil // built by claudeArgv below
-	case "codex", "gemini", "opencode":
+	case "codex":
+		inner = []string{tool}
+		if o.CodexBypass {
+			inner = append(inner, "--dangerously-bypass-approvals-and-sandbox")
+		}
+	case "gemini", "opencode":
 		inner = []string{tool}
 	case "sim":
 		e.Sim, e.A.Tool = true, "claude" // looks like Claude everywhere
